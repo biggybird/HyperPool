@@ -1,7 +1,7 @@
 # HyperPool: Project Overview and Progress
 
 **Status snapshot:** 2026-12-27  
-**Current Android build:** GitHub Actions run [52126346403](https://github.com/biggybird/HyperPool/actions/runs/52126346403) passed with the navigation and job-screen redesign.
+**Current Android build:** GitHub Actions run [52128587386](https://github.com/biggybird/HyperPool/actions/runs/52128587386) passed with Android edge-to-edge safe areas, compact status labels, single-line job filters, and Home quick connects.
 
 ## What HyperPool is
 
@@ -15,7 +15,7 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 | # | Feature group | Current state |
 |---|---|---|
-| 1 | Android app, navigation, and brand | Home, Providers, Run, Jobs, Settings, MCP Tools, Help, About, and Job Details are implemented in Kotlin and Jetpack Compose. Frequent screens use bottom navigation; secondary screens live in a drawer and have back navigation. The supplied star JPG is used in-app, on the adaptive launcher icon, and on the Android splash screen; Android 13 themed icons use a matching monochrome star. |
+| 1 | Android app, navigation, and brand | Home, Providers, Run, Jobs, Settings, MCP Tools, Help, About, and Job Details are implemented in Kotlin and Jetpack Compose. Frequent screens use bottom navigation; secondary screens live in a drawer and have back navigation. The top bar respects the Android status area and uses short provider status labels. The supplied star JPG is used in-app, on the adaptive launcher icon, and on the Android splash screen; Android 13 themed icons use a matching monochrome star. |
 | 2 | Provider catalog | The app lists Kaggle, Google Colab, Hugging Face, Lightning AI, GitHub Actions, and a user-owned worker. Providers are split into Connected and Available; cards show logos, MCP connection state, last tool discovery, and whether an MCP endpoint is needed. |
 | 3 | MCP connection and discovery | Users can enter an HTTPS MCP endpoint and bearer token. HyperPool negotiates MCP, discovers tools, and reads their descriptions and input schemas. Saved endpoints and tokens are optional and encrypted with an Android Keystore AES-GCM key. |
 | 4 | MCP tool console | Common schema types render as text, numeric, boolean, and enum controls. Required fields and types are checked before calls; advanced JSON remains available for nested values and unusual schemas. |
@@ -75,4 +75,4 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## Current build
 
-The Android debug APK is produced by the repository's GitHub Actions workflow. The latest run passed: [Android build 52126346403](https://github.com/biggybird/HyperPool/actions/runs/52126346403). The APK artifact is available in `dist/v6/app-debug.apk`.
+The Android debug APK is produced by the repository's GitHub Actions workflow. The latest run passed: [Android build 52128587386](https://github.com/biggybird/HyperPool/actions/runs/52128587386). The APK artifact is available in `dist/v7/app-debug.apk`.
