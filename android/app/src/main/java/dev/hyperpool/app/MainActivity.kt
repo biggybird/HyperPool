@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,12 +53,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -65,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -74,6 +78,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,6 +146,30 @@ private enum class AppScreen(val title: String) {
 
 private enum class AccessState { UNVERIFIED, CONFIRMED, AUTH_REQUIRED }
 
+private sealed interface ProviderConnectionState {
+    val label: String
+
+    data object Disconnected : ProviderConnectionState { override val label = "Not connected" }
+    data object ToolsListed : ProviderConnectionState { override val label = "Tools listed" }
+    data object AccessUnverified : ProviderConnectionState { override val label = "Access unverified" }
+    data object AuthorizationRequired : ProviderConnectionState { override val label = "Authorization required" }
+    data object AccessConfirmed : ProviderConnectionState { override val label = "Access confirmed" }
+    data object Ready : ProviderConnectionState { override val label = "Ready" }
+}
+
+private fun providerConnectionState(
+    connection: McpConnection?,
+    access: AccessState,
+    executionSupported: Boolean,
+): ProviderConnectionState = when {
+    connection == null -> ProviderConnectionState.Disconnected
+    access == AccessState.AUTH_REQUIRED -> ProviderConnectionState.AuthorizationRequired
+    access == AccessState.CONFIRMED && executionSupported -> ProviderConnectionState.Ready
+    access == AccessState.CONFIRMED -> ProviderConnectionState.AccessConfirmed
+    executionSupported -> ProviderConnectionState.AccessUnverified
+    else -> ProviderConnectionState.ToolsListed
+}
+
 private data class RuntimeEntry(
     val name: String,
     val variant: String,
@@ -181,19 +210,26 @@ private data class JobRun(
 )
 
 class MainActivity : ComponentActivity() {
+    private val resumeVersion = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { HyperPoolApp() }
+        setContent { HyperPoolApp(resumeVersion.intValue) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeVersion.intValue += 1
     }
 }
 
 @Composable
-private fun HyperPoolApp() {
+private fun HyperPoolApp(resumeVersion: Int) {
     var selectedProvider by remember { mutableStateOf("colab") }
     var screen by remember { mutableStateOf(AppScreen.HOME) }
     var settingsReturnScreen by remember { mutableStateOf(AppScreen.HOME) }
     var toolsReturnScreen by remember { mutableStateOf(AppScreen.SETTINGS) }
-    var command by remember { mutableStateOf("") }
+    val commandDrafts = remember { mutableStateMapOf<String, String>() }
     var connectTarget by remember { mutableStateOf<ProviderInfo?>(null) }
     var runtimeChooser by remember { mutableStateOf<RuntimeChooserState?>(null) }
     var running by remember { mutableStateOf(false) }
@@ -206,6 +242,7 @@ private fun HyperPoolApp() {
     var toolRunning by remember { mutableStateOf(false) }
     var toolOutput by remember { mutableStateOf("") }
     var toolError by remember { mutableStateOf<String?>(null) }
+    var retryAfterColabAuth by remember { mutableStateOf(false) }
     val connections = remember { mutableStateMapOf<String, McpConnection>() }
     val accessStates = remember { mutableStateMapOf<String, AccessState>() }
     val colabSessions = remember { mutableStateMapOf<String, String>() }
@@ -214,6 +251,7 @@ private fun HyperPoolApp() {
     val scope = rememberCoroutineScope()
     val selectedProviderInfo = providerCatalog.first { it.id == selectedProvider }
     val selectedConnection = connections[selectedProvider]
+    val command = commandDrafts[selectedProvider].orEmpty()
     val selectedCommandTool = selectedConnection?.let(McpClient::commandTool)
     val isColabCode = selectedCommandTool?.let(McpClient::isColabCodeTool) == true
 
@@ -231,23 +269,53 @@ private fun HyperPoolApp() {
     }
 
     fun accessError(providerId: String, error: Throwable): String {
-        if (error is McpHttpException && (error.statusCode == 401 || error.statusCode == 403)) {
+        val detail = error.message.orEmpty()
+        val authorizationFailure = (error is McpHttpException && (error.statusCode == 401 || error.statusCode == 403)) ||
+            (providerId == "colab" && Regex("\\b(401|403)\\b|unauthorized|forbidden|invalid credentials|invalid access token", RegexOption.IGNORE_CASE).containsMatchIn(detail))
+        if (authorizationFailure) {
             accessStates[providerId] = AccessState.AUTH_REQUIRED
+            val statusCode = (error as? McpHttpException)?.statusCode
+                ?: Regex("\\b(401|403)\\b").find(detail)?.value?.toIntOrNull()
             return if (providerId == "colab") {
-                if (error.statusCode == 401) {
+                if (statusCode == 401) {
                     "Google Colab rejected this request (HTTP 401). Add a current Google OAuth access token with the Colab scope in Providers → Manage Google Colab, then retry."
-                } else {
+                } else if (statusCode == 403) {
                     "Google Colab denied this request (HTTP 403). Check that the token has the Colab scope and that Colab API access is enabled for the account."
+                } else {
+                    detail.ifBlank { "Google Colab requires valid authorization. Update the token, then retry." }
                 }
             } else {
-                "The provider rejected this request (HTTP ${error.statusCode}). Update its credentials in Providers → Manage, then retry."
+                "The provider rejected this request${statusCode?.let { " (HTTP $it)" }.orEmpty()}. Update its credentials in Providers → Manage, then retry."
             }
         }
-        return error.message ?: "The provider request failed."
+        return detail.ifBlank { "The provider request failed." }
     }
 
     fun recordAccessSuccess(providerId: String) {
         accessStates[providerId] = AccessState.CONFIRMED
+    }
+
+    fun validateColabAccess(connection: McpConnection) {
+        if (connection.accessToken.isBlank()) {
+            accessStates["colab"] = AccessState.AUTH_REQUIRED
+            return
+        }
+        accessStates["colab"] = AccessState.UNVERIFIED
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    McpClient.callTool(connection, "list_runtimes", action = "check Colab access")
+                }
+                if (result.isError) throw IllegalStateException(result.text.ifBlank { "Colab rejected the runtime access check." })
+                recordAccessSuccess("colab")
+            } catch (error: Exception) {
+                accessError("colab", error)
+            }
+        }
+    }
+
+    LaunchedEffect(resumeVersion) {
+        connections["colab"]?.let(::validateColabAccess)
     }
 
     BackHandler(enabled = screen == AppScreen.SETTINGS || screen == AppScreen.TOOLS) {
@@ -381,11 +449,16 @@ private fun HyperPoolApp() {
         }
     }
 
-    fun invokeMcpTool(connection: McpConnection, provider: ProviderInfo, toolName: String, argumentsText: String) {
+    fun invokeMcpTool(connection: McpConnection, provider: ProviderInfo, tool: McpTool, argumentsText: String) {
         val arguments = try {
             JSONObject(argumentsText)
         } catch (_: Exception) {
             toolError = "Arguments must be a valid JSON object, for example: {\"name\": \"value\"}."
+            toolOutput = ""
+            return
+        }
+        validateToolArguments(tool, arguments)?.let { validationError ->
+            toolError = validationError
             toolOutput = ""
             return
         }
@@ -395,16 +468,16 @@ private fun HyperPoolApp() {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    McpClient.callTool(connection, toolName, arguments, "call $toolName")
+                    McpClient.callTool(connection, tool.name, arguments, "call ${tool.name}")
                 }
                 recordAccessSuccess(provider.id)
                 if (result.isError) throw IllegalStateException(result.text.ifBlank { "The provider reported that this tool call failed." })
                 toolOutput = result.text.ifBlank { result.payload.toString(2) }
                     .ifBlank { "(Tool completed with no text output.)" }
-                addJob(provider.name, "MCP · $toolName", "Completed", toolOutput, false)
+                addJob(provider.name, "MCP · ${tool.name}", "Completed", toolOutput, false)
             } catch (error: Exception) {
                 toolError = accessError(provider.id, error)
-                addJob(provider.name, "MCP · $toolName", "Failed", toolError.orEmpty(), true)
+                addJob(provider.name, "MCP · ${tool.name}", "Failed", toolError.orEmpty(), true)
             } finally {
                 toolRunning = false
             }
@@ -464,7 +537,11 @@ private fun HyperPoolApp() {
                         AppScreen.HOME -> HomeScreen(
                             selected = selectedProviderInfo,
                             selectedConnection = selectedConnection,
-                            accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
+                            connectionState = providerConnectionState(
+                                selectedConnection,
+                                accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
+                                selectedCommandTool != null,
+                            ),
                             linkedCount = connections.size,
                             latestJobs = jobs.take(2),
                             onOpenSettings = { showSettings() },
@@ -477,7 +554,13 @@ private fun HyperPoolApp() {
                             connections = connections,
                             accessStates = accessStates,
                             onOpenSettings = { showSettings() },
-                            onSelect = { selectedProvider = it },
+                            onSelect = { id ->
+                                selectedProvider = id
+                                runStatus = null
+                                runOutput = ""
+                                runError = null
+                                if (id == "colab") connections[id]?.let(::validateColabAccess)
+                            },
                             onConnect = { connectTarget = it },
                         )
                         AppScreen.TERMINAL -> TerminalScreen(
@@ -486,7 +569,7 @@ private fun HyperPoolApp() {
                             commandTool = selectedCommandTool,
                             isColabCode = isColabCode,
                             command = command,
-                            onCommandChange = { command = it },
+                            onCommandChange = { commandDrafts[selectedProvider] = it },
                             running = running,
                             runStatus = runStatus,
                             runError = runError,
@@ -495,6 +578,10 @@ private fun HyperPoolApp() {
                             onOpenSettings = { showSettings() },
                             onOpenProviders = { screen = AppScreen.PROVIDERS },
                             onOpenTools = { showTools() },
+                            onManageAccess = {
+                                retryAfterColabAuth = isColabCode
+                                connectTarget = selectedProviderInfo
+                            },
                             onRun = {
                                 val connection = selectedConnection
                                 if (connection == null) {
@@ -503,6 +590,9 @@ private fun HyperPoolApp() {
                                 } else if (command.isBlank()) {
                                     runError = if (isColabCode) "Enter Python code first." else "Enter a command first."
                                     runStatus = "Not submitted"
+                                } else if (isColabCode && (accessStates[selectedProvider] == AccessState.AUTH_REQUIRED || connection.accessToken.isBlank())) {
+                                    retryAfterColabAuth = true
+                                    connectTarget = selectedProviderInfo
                                 } else if (isColabCode) {
                                     openRuntimeChooser(connection)
                                 } else {
@@ -549,7 +639,7 @@ private fun HyperPoolApp() {
                             },
                             onArgumentsChange = { toolArguments = it; toolError = null },
                             onInvoke = { connection, provider, tool ->
-                                invokeMcpTool(connection, provider, tool.name, toolArguments)
+                                invokeMcpTool(connection, provider, tool, toolArguments)
                             },
                             onManageProvider = { connectTarget = it },
                         )
@@ -566,10 +656,22 @@ private fun HyperPoolApp() {
             failureMessage = { error -> accessError(target.id, error) },
             onConnected = { connection ->
                 connections[target.id] = connection
-                accessStates[target.id] = AccessState.UNVERIFIED
+                val resumeAfterAuthorization = target.id == "colab" && retryAfterColabAuth && connection.accessToken.isNotBlank()
+                retryAfterColabAuth = false
+                accessStates[target.id] = if (target.id == "colab" && connection.accessToken.isBlank()) {
+                    AccessState.AUTH_REQUIRED
+                } else {
+                    AccessState.UNVERIFIED
+                }
                 selectedProvider = target.id
                 toolProviderId = target.id
                 connectTarget = null
+                runStatus = null
+                runOutput = ""
+                runError = null
+                if (target.id == "colab" && connection.accessToken.isNotBlank()) {
+                    if (resumeAfterAuthorization) openRuntimeChooser(connection) else validateColabAccess(connection)
+                }
             },
             onDismiss = { connectTarget = null },
         )
@@ -581,6 +683,7 @@ private fun HyperPoolApp() {
             onDismiss = { runtimeChooser = null },
             onManageAccess = {
                 runtimeChooser = null
+                retryAfterColabAuth = true
                 connectTarget = providerCatalog.first { it.id == "colab" }
             },
             onUseRuntime = { runtime ->
@@ -603,7 +706,7 @@ private fun HyperPoolApp() {
 private fun HomeScreen(
     selected: ProviderInfo,
     selectedConnection: McpConnection?,
-    accessState: AccessState,
+    connectionState: ProviderConnectionState,
     linkedCount: Int,
     latestJobs: List<JobRun>,
     onOpenSettings: () -> Unit,
@@ -633,12 +736,12 @@ private fun HomeScreen(
                     }
                     }
                     StatusPill(
-                    label = if (selectedConnection == null) "Not connected" else accessLabel(accessState),
-                    positive = selectedConnection != null && accessState == AccessState.CONFIRMED,
+                    label = connectionState.label,
+                    positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
                     )
                 }
                 Text(
-                    selectedConnection?.let { "${it.tools.size} MCP tools listed. Provider access is ${if (accessState == AccessState.CONFIRMED) "confirmed" else "not yet verified"}." }
+                    selectedConnection?.let { "${it.tools.size} MCP tools listed · ${connectionState.label.lowercase()}." }
                         ?: "Connect a provider to inspect its tools and capabilities.",
                     color = SecondaryText,
                     fontSize = 13.sp,
@@ -689,7 +792,11 @@ private fun ProvidersScreen(
                 provider = provider,
                 selected = selectedId == provider.id,
                 connection = connections[provider.id],
-                accessState = accessStates[provider.id] ?: AccessState.UNVERIFIED,
+                connectionState = providerConnectionState(
+                    connections[provider.id],
+                    accessStates[provider.id] ?: AccessState.UNVERIFIED,
+                    connections[provider.id]?.let(McpClient::commandTool) != null,
+                ),
                 onSelect = { onSelect(provider.id) },
                 onConnect = { onConnect(provider) },
             )
@@ -714,9 +821,11 @@ private fun TerminalScreen(
     onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenTools: () -> Unit,
+    onManageAccess: () -> Unit,
     onRun: () -> Unit,
 ) {
     val executionSupported = connection != null && commandTool != null
+    val connectionState = providerConnectionState(connection, accessState, executionSupported)
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -728,13 +837,8 @@ private fun TerminalScreen(
                 Text("Write code and see the real provider output.", color = SecondaryText, fontSize = 13.sp)
             }
             StatusPill(
-                label = when {
-                    connection == null -> "Setup needed"
-                    accessState == AccessState.AUTH_REQUIRED -> "Auth required"
-                    accessState == AccessState.CONFIRMED -> "Ready"
-                    else -> "Access unchecked"
-                },
-                positive = accessState == AccessState.CONFIRMED,
+                label = connectionState.label,
+                positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
             )
         }
         CardShell(modifier = Modifier.clickable(role = Role.Button, onClick = onOpenProviders)) {
@@ -746,7 +850,7 @@ private fun TerminalScreen(
                     Text(
                         when {
                             connection == null -> "Not connected · tap to choose or connect"
-                            commandTool == null -> "Connected · no supported execution tool found"
+                            commandTool == null -> "${connectionState.label} · no command tool"
                             isColabCode -> "Tool found · Python execution via execute_code"
                             else -> "Tool found · ${commandTool.name}"
                         },
@@ -799,12 +903,19 @@ private fun TerminalScreen(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Lime, strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (running) runStatus ?: "Working…" else if (isColabCode) "Run Python" else "Run command", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        if (running) runStatus ?: "Working…"
+                        else if (connectionState is ProviderConnectionState.AuthorizationRequired) "Authorize to run"
+                        else if (isColabCode) "Run Python" else "Run command",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when {
                         connection == null -> "Connect an MCP server from Providers to continue."
+                        connectionState is ProviderConnectionState.AuthorizationRequired -> "Add or update provider credentials before running."
                         commandTool == null -> "This server has no command runner. Open MCP tools to inspect and call the tools it does provide."
                         command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
                         isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
@@ -815,6 +926,9 @@ private fun TerminalScreen(
                     lineHeight = 17.sp,
                 )
             }
+        }
+        if (connectionState is ProviderConnectionState.AuthorizationRequired && connection != null) {
+            ButtonSecondary("Manage ${provider.name} access", onManageAccess, Modifier.fillMaxWidth())
         }
         if (runStatus != null) StatusLine(runStatus, runError != null)
         if (runError != null || runOutput.isNotBlank()) {
@@ -873,7 +987,14 @@ private fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(provider.name, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (connection == null) "Not connected" else "${connection.tools.size} tools · ${accessLabel(accessStates[provider.id] ?: AccessState.UNVERIFIED)}",
+                                if (connection == null) "Not connected" else {
+                                    val status = providerConnectionState(
+                                        connection,
+                                        accessStates[provider.id] ?: AccessState.UNVERIFIED,
+                                        McpClient.commandTool(connection) != null,
+                                    )
+                                    "${connection.tools.size} tools · ${status.label}"
+                                },
                                 color = if (connection == null) MutedText else SecondaryText,
                                 fontSize = 11.sp,
                             )
@@ -950,9 +1071,13 @@ private fun ToolsScreen(
     val provider = providers.firstOrNull { it.id == selectedProviderId } ?: providers.first()
     val connection = connections[selectedProviderId]
     val accessState = accessStates[selectedProviderId] ?: AccessState.UNVERIFIED
+    val connectionState = providerConnectionState(connection, accessState, connection?.let(McpClient::commandTool) != null)
     val selectedTool = connection?.tools?.firstOrNull { it.name == selectedToolName }
     var search by remember { mutableStateOf("") }
     var providerMenuExpanded by remember { mutableStateOf(false) }
+    var showRawArguments by remember(selectedToolName) { mutableStateOf(false) }
+    val argumentDrafts = remember(selectedToolName) { mutableStateMapOf<String, String>() }
+    val numericDraftsValid = selectedTool?.let { !hasInvalidNumericDraft(it, argumentDrafts) } ?: true
     val connectedProviders = providers.filter { connections[it.id] != null }
     val matchingTools = connection?.tools.orEmpty().filter {
         search.isBlank() || it.name.contains(search, ignoreCase = true) || it.description.contains(search, ignoreCase = true)
@@ -996,7 +1121,7 @@ private fun ToolsScreen(
                 }
             }
 
-            if (accessState == AccessState.AUTH_REQUIRED) {
+            if (connectionState is ProviderConnectionState.AuthorizationRequired) {
                 CardShell(border = BorderStroke(1.dp, Color(0xFF573532))) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Provider authorization is required", color = ErrorColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1037,14 +1162,29 @@ private fun ToolsScreen(
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
                             )
                         }
-                        OutlinedTextField(
-                            value = arguments,
-                            onValueChange = onArgumentsChange,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 230.dp),
-                            label = { Text("Arguments (JSON)") },
-                            textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
-                            colors = inputColors(),
+                        SchemaArgumentForm(
+                            tool = tool,
+                            arguments = arguments,
+                            drafts = argumentDrafts,
+                            onArgumentsChange = onArgumentsChange,
                         )
+                        OutlinedButton(
+                            onClick = { showRawArguments = !showRawArguments },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            border = BorderStroke(1.dp, Line),
+                        ) {
+                            Text(if (showRawArguments) "Hide advanced JSON" else "Edit advanced JSON", color = Lime, fontSize = 12.sp)
+                        }
+                        if (showRawArguments) {
+                            OutlinedTextField(
+                                value = arguments,
+                                onValueChange = { argumentDrafts.clear(); onArgumentsChange(it) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 230.dp),
+                                label = { Text("Arguments (JSON)") },
+                                textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
+                                colors = inputColors(),
+                            )
+                        }
                         Text(
                             "This sends a request to ${provider.name}. Some tools can change account resources or consume quota.",
                             color = Warning,
@@ -1053,12 +1193,13 @@ private fun ToolsScreen(
                         )
                         Button(
                             onClick = { if (connection != null) onInvoke(connection, provider, tool) },
-                            enabled = connection != null && !running,
+                            enabled = connection != null && !running && numericDraftsValid,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(11.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink, disabledContainerColor = Raised, disabledContentColor = MutedText),
                         ) {
                             if (running) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Ink, strokeWidth = 2.dp)
+                            else if (!numericDraftsValid) Text("Enter a valid number", fontWeight = FontWeight.Bold)
                             else Text("Call tool", fontWeight = FontWeight.Bold)
                         }
                         if (error != null || output.isNotBlank()) {
@@ -1102,6 +1243,119 @@ private fun ToolsScreen(
                 }
                 if (matchingTools.size > 24) InfoPanel("Showing the first 24 matches. Search by tool name or description to narrow the list.")
             }
+        }
+    }
+}
+
+@Composable
+private fun SchemaArgumentForm(
+    tool: McpTool,
+    arguments: String,
+    drafts: MutableMap<String, String>,
+    onArgumentsChange: (String) -> Unit,
+) {
+    val properties = tool.inputSchema.optJSONObject("properties")
+    val names = properties?.keys()?.asSequence()?.toList().orEmpty()
+    val requiredArray = tool.inputSchema.optJSONArray("required") ?: JSONArray()
+    val required = (0 until requiredArray.length()).map { requiredArray.optString(it) }.toSet()
+    val currentArguments = runCatching { JSONObject(arguments) }.getOrElse { JSONObject() }
+
+    if (names.isEmpty()) {
+        Text("This tool has no simple fields. Use advanced JSON to provide its arguments.", color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Input fields", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        names.forEach { name ->
+            val schema = properties?.optJSONObject(name) ?: JSONObject()
+            val type = schema.optString("type")
+            val label = name + if (name in required) " *" else ""
+            val enumValues = schema.optJSONArray("enum")
+            when {
+                enumValues != null && enumValues.length() > 0 -> {
+                    var expanded by remember(tool.name, name) { mutableStateOf(false) }
+                    val selected = if (currentArguments.has(name)) currentArguments.opt(name)?.toString().orEmpty() else "Choose $name"
+                    Box {
+                        OutlinedButton(
+                            onClick = { expanded = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            border = BorderStroke(1.dp, Line),
+                        ) {
+                            Text("$label: $selected", color = PrimaryText, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            (0 until enumValues.length()).forEach { index ->
+                                val value = enumValues.opt(index)
+                                DropdownMenuItem(
+                                    text = { Text(value.toString()) },
+                                    onClick = {
+                                        expanded = false
+                                        onArgumentsChange(updateArgumentJson(arguments, name, value))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                type == "boolean" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = PrimaryText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = currentArguments.optBoolean(name, false),
+                            onCheckedChange = { onArgumentsChange(updateArgumentJson(arguments, name, it)) },
+                        )
+                    }
+                }
+                type == "integer" || type == "number" -> {
+                    val value = drafts[name] ?: if (currentArguments.has(name)) currentArguments.optString(name).takeUnless { it == "null" }.orEmpty() else ""
+                    val parsed = if (type == "integer") value.toLongOrNull() else value.toDoubleOrNull()
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { draft ->
+                            drafts[name] = draft
+                            val parsedValue: Any? = if (type == "integer") draft.toLongOrNull() else draft.toDoubleOrNull()
+                            if (parsedValue != null) onArgumentsChange(updateArgumentJson(arguments, name, parsedValue))
+                            else if (draft.isBlank() && name !in required) onArgumentsChange(updateArgumentJson(arguments, name, null))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(label) },
+                        singleLine = true,
+                        isError = value.isNotBlank() && parsed == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = if (type == "integer") KeyboardType.Number else KeyboardType.Decimal),
+                        supportingText = schema.optString("description").takeIf { it.isNotBlank() }?.let { description ->
+                            { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        },
+                        colors = inputColors(),
+                    )
+                }
+                type == "string" || type.isBlank() -> {
+                    OutlinedTextField(
+                        value = if (currentArguments.has(name)) currentArguments.optString(name).takeUnless { it == "null" }.orEmpty() else "",
+                        onValueChange = { onArgumentsChange(updateArgumentJson(arguments, name, it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(label) },
+                        singleLine = true,
+                        supportingText = schema.optString("description").takeIf { it.isNotBlank() }?.let { description ->
+                            { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        },
+                        colors = inputColors(),
+                    )
+                }
+                else -> Text("$label uses a nested $type value. Edit it in advanced JSON.", color = MutedText, fontSize = 11.sp)
+            }
+        }
+        Text("* Required field", color = MutedText, fontSize = 10.sp)
+    }
+}
+
+private fun hasInvalidNumericDraft(tool: McpTool, drafts: Map<String, String>): Boolean {
+    val properties = tool.inputSchema.optJSONObject("properties") ?: return false
+    return drafts.any { (name, value) ->
+        when (properties.optJSONObject(name)?.optString("type")) {
+            "integer" -> value.toLongOrNull() == null
+            "number" -> value.toDoubleOrNull() == null
+            else -> false
         }
     }
 }
@@ -1152,7 +1406,7 @@ private fun ProviderCard(
     provider: ProviderInfo,
     selected: Boolean,
     connection: McpConnection?,
-    accessState: AccessState,
+    connectionState: ProviderConnectionState,
     onSelect: () -> Unit,
     onConnect: () -> Unit,
 ) {
@@ -1195,11 +1449,11 @@ private fun ProviderCard(
                 StatusDot(connected = connection != null)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (connection == null) "Not connected" else "${connection.tools.size} tools listed · ${accessLabel(accessState)}",
+                    if (connection == null) "Not connected" else "${connection.tools.size} tools · ${connectionState.label}",
                     color = when {
                         connection == null -> MutedText
-                        accessState == AccessState.CONFIRMED -> Success
-                        accessState == AccessState.AUTH_REQUIRED -> ErrorColor
+                        connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed -> Success
+                        connectionState is ProviderConnectionState.AuthorizationRequired -> ErrorColor
                         else -> Warning
                     },
                     fontSize = 11.sp,
@@ -1234,12 +1488,6 @@ private fun ProviderMark(provider: ProviderInfo, selected: Boolean, size: Int) {
             )
         }
     }
-}
-
-private fun accessLabel(state: AccessState): String = when (state) {
-    AccessState.UNVERIFIED -> "access unverified"
-    AccessState.CONFIRMED -> "tool access confirmed"
-    AccessState.AUTH_REQUIRED -> "authorization needed"
 }
 
 @Composable
@@ -1595,16 +1843,64 @@ private fun argumentTemplate(tool: McpTool): String {
     for (index in 0 until required.length()) {
         val name = required.optString(index)
         val property = properties.optJSONObject(name) ?: continue
-        val value: Any = when (property.optString("type")) {
-            "integer", "number" -> 0
-            "boolean" -> false
-            "array" -> JSONArray()
-            "object" -> JSONObject()
-            else -> ""
+        val enumValues = property.optJSONArray("enum")
+        val value: Any = when {
+            property.has("default") -> property.get("default")
+            enumValues != null && enumValues.length() > 0 -> enumValues.get(0)
+            else -> when (property.optString("type")) {
+                "integer", "number" -> 0
+                "boolean" -> false
+                "array" -> JSONArray()
+                "object" -> JSONObject()
+                else -> ""
+            }
         }
         template.put(name, value)
     }
     return template.toString(2)
+}
+
+private fun updateArgumentJson(source: String, key: String, value: Any?): String {
+    val arguments = runCatching { JSONObject(source) }.getOrElse { JSONObject() }
+    if (value == null) arguments.remove(key) else arguments.put(key, value)
+    return arguments.toString(2)
+}
+
+private fun validateToolArguments(tool: McpTool, arguments: JSONObject): String? {
+    val properties = tool.inputSchema.optJSONObject("properties") ?: JSONObject()
+    val required = tool.inputSchema.optJSONArray("required") ?: JSONArray()
+    for (index in 0 until required.length()) {
+        val name = required.optString(index)
+        if (!arguments.has(name) || arguments.isNull(name)) return "Add the required field '$name'."
+    }
+
+    val keys = arguments.keys()
+    while (keys.hasNext()) {
+        val name = keys.next()
+        val schema = properties.optJSONObject(name) ?: continue
+        val value = arguments.opt(name) ?: continue
+        if (value == JSONObject.NULL) continue
+        val type = schema.optString("type")
+        val valid = when (type) {
+            "string" -> value is String
+            "integer" -> value is Number && value.toDouble() % 1.0 == 0.0
+            "number" -> value is Number
+            "boolean" -> value is Boolean
+            "array" -> value is JSONArray
+            "object" -> value is JSONObject
+            else -> true
+        }
+        if (!valid) return "'$name' must be ${if (type == "integer") "an integer" else "a $type"}."
+
+        schema.optJSONArray("enum")?.let { enumValues ->
+            val found = (0 until enumValues.length()).any { index ->
+                val allowed = enumValues.opt(index)
+                if (allowed is Number && value is Number) allowed.toDouble() == value.toDouble() else allowed == value
+            }
+            if (!found) return "Choose a supported value for '$name'."
+        }
+    }
+    return null
 }
 
 private fun loadRuntimeSpecs(connection: McpConnection): List<RuntimeSpecChoice> {
