@@ -518,6 +518,45 @@ private fun HyperPoolApp(resumeVersion: Int) {
         }
     }
 
+    fun forgetProvider(providerId: String) {
+        connections.remove(providerId)
+        savedConnectionDrafts.remove(providerId)
+        accessStates.remove(providerId)
+        if (providerId == "colab") {
+            colabSessions.clear()
+            pendingRuntimeRequestIds.clear()
+            runtimeChooser = null
+        }
+        if (selectedProvider == providerId) {
+            runStatus = null
+            runOutput = ""
+            runError = null
+        }
+        if (toolProviderId == providerId) {
+            selectedToolName = null
+            toolArguments = "{}"
+            toolOutput = ""
+            toolError = null
+        }
+        connectTarget = null
+        val providerName = providerCatalog.firstOrNull { it.id == providerId }?.name ?: "provider"
+        settingsMessage = if (rememberConnections) {
+            "Disconnected $providerName from HyperPool. Removing the saved endpoint and token from this device…"
+        } else {
+            "Disconnected $providerName from HyperPool. Session-only connection data was discarded. Provider-side sessions and account authorization remain active."
+        }
+        if (rememberConnections) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { credentialVault.remove(providerId) }
+                    settingsMessage = "Disconnected $providerName from HyperPool. The saved endpoint and token were removed from this device; provider-side sessions and account authorization remain active."
+                } catch (error: Exception) {
+                    settingsMessage = "Disconnected from HyperPool, but could not remove the saved credential: ${error.message ?: "storage error"}"
+                }
+            }
+        }
+    }
+
     fun setSaveJobHistory(enabled: Boolean) {
         if (settingsBusy) return
         settingsBusy = true
@@ -927,6 +966,7 @@ private fun HyperPoolApp(resumeVersion: Int) {
                     if (resumeAfterAuthorization) openRuntimeChooser(connection) else validateColabAccess(connection)
                 }
             },
+            onDisconnect = { forgetProvider(target.id) },
             onDismiss = { connectTarget = null },
         )
     }
@@ -1239,7 +1279,7 @@ private fun JobsScreen(jobs: List<JobRun>, historySaved: Boolean, onOpenSettings
         } else {
             jobs.forEach { JobCard(it, compact = false) }
         }
-        InfoPanel(if (historySaved) "The latest 100 job records are stored in local SQLite and are not encrypted. Provider job execution still cannot be resumed after the app closes." else "Turn on Save job history in Settings to keep these records after the app closes.")
+        InfoPanel(if (historySaved) "The latest 100 job records are stored locally. Output is encrypted with Android Keystore; provider and command metadata remains in SQLite. Provider jobs still cannot be resumed after the app closes." else "Turn on Save job history in Settings to keep encrypted output records after the app closes.")
     }
 }
 
@@ -1315,7 +1355,7 @@ private fun SettingsScreen(
                 )
                 PreferenceSwitch(
                     title = "Save job history",
-                    detail = "Keep the latest 100 call records in local SQLite. Job output is not encrypted.",
+                    detail = "Keep the latest 100 call records locally. Job output is encrypted with Android Keystore.",
                     checked = saveJobHistory,
                     enabled = !busy,
                     onCheckedChange = onSaveJobHistoryChange,
@@ -1848,7 +1888,21 @@ private fun ProviderCard(
                     Text(if (provider.gpu) "GPU status unknown" else "GPU not offered", color = MutedText, fontSize = 10.sp, maxLines = 1)
                 }
             }
+            connection?.let {
+                Spacer(Modifier.height(4.dp))
+                Text("Tools last checked ${relativeCheckTime(it.toolsDiscoveredAtMillis)}", color = MutedText, fontSize = 10.sp)
+            }
         }
+    }
+}
+
+private fun relativeCheckTime(timestampMillis: Long): String {
+    val minutes = ((System.currentTimeMillis() - timestampMillis).coerceAtLeast(0L) / 60_000L)
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 24 * 60 -> "${minutes / 60} hr ago"
+        else -> "${minutes / (24 * 60)} days ago"
     }
 }
 
@@ -2021,6 +2075,7 @@ private fun ConnectDialog(
     persistent: Boolean,
     failureMessage: (Throwable) -> String,
     onConnected: (McpConnection) -> Unit,
+    onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var endpoint by remember(provider.id) {
@@ -2029,6 +2084,7 @@ private fun ConnectDialog(
     var token by remember(provider.id) { mutableStateOf(existing?.accessToken ?: saved?.accessToken.orEmpty()) }
     var connecting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var showDisconnectConfirmation by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
 
@@ -2083,6 +2139,10 @@ private fun ConnectDialog(
                     Text("Endpoint reachable · ${connection.serverName}", color = Warning, fontSize = 12.sp)
                     Text(connection.tools.joinToString(" · ") { it.name }, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.sp)
                 }
+                if (existing != null || saved != null) {
+                    Spacer(Modifier.height(12.dp))
+                    ButtonSecondary("Disconnect and forget on this device", { showDisconnectConfirmation = true }, Modifier.fillMaxWidth())
+                }
                 if (existing == null && saved != null) {
                     Spacer(Modifier.height(10.dp))
                     Text("The saved connection did not restore. Check the endpoint and token, then reconnect.", color = Warning, fontSize = 12.sp, lineHeight = 17.sp)
@@ -2121,6 +2181,33 @@ private fun ConnectDialog(
         },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Close", color = SecondaryText) } },
     )
+
+    if (showDisconnectConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirmation = false },
+            containerColor = Raised,
+            title = { Text("Disconnect ${provider.name}?", color = PrimaryText, fontSize = 18.sp) },
+            text = {
+                Text(
+                    "HyperPool will forget this endpoint and token on this device. This does not revoke provider account authorization or stop provider-side runtimes.",
+                    color = SecondaryText,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = onDisconnect,
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorColor, contentColor = Color.White),
+                ) { Text("Disconnect and forget", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDisconnectConfirmation = false }) {
+                    Text("Keep connection", color = SecondaryText)
+                }
+            },
+        )
+    }
 }
 
 @Composable

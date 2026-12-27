@@ -21,19 +21,21 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 | 4 | MCP tool console | Common schema types render as text, numeric, boolean, and enum controls. Required fields and types are checked before calls; advanced JSON remains available for nested values and unusual schemas. |
 | 5 | Context-aware terminal | A command editor appears only when a connected provider exposes a supported execution tool. Other providers route straight to their MCP tool console, and a disconnected provider gets a connect prompt instead of an inactive command box. Drafts are separate per provider. |
 | 6 | Google Colab code workflow | HyperPool recognizes Colab's `execute_code`, lists runtimes and eligible runtime types, creates a runtime after explicit choice, opens or reuses a kernel session, and submits Python with an execution ID. |
-| 7 | Connection and authorization status | Screens use common connection labels. Colab access is checked on provider selection, app resume, and connection setup. Missing or rejected credentials lead to an inline recovery path; saved credentials from runtime recovery retry runtime listing. GPU availability stays unknown unless a provider reports it. |
+| 7 | Connection and authorization status | Screens use common connection labels. Colab access is checked on provider selection, app resume, and connection setup. Missing or rejected credentials lead to an inline recovery path; saved credentials from runtime recovery retry runtime listing. Connected providers show when their MCP tool list was last checked; GPU availability stays unknown unless a provider reports it. |
 | 8 | Application settings | Settings now owns appearance (System, Light, Dark, and Lime/Blue/Violet accents), privacy choices, About, repository and bug-report links, and collapsed developer tools. Provider management stays in Providers. |
-| 9 | Job history | Completed and failed calls appear in Jobs. Users can opt in to storing up to 100 records in a local SQLite database; provider sessions themselves are not resumed after restart. |
+| 9 | Job history | Completed and failed calls appear in Jobs. Users can opt in to storing up to 100 records in local SQLite; output is encrypted with an Android Keystore AES-GCM key. Provider and command metadata remains plaintext, and provider sessions are not resumed after restart. |
 | 10 | Python job-spec CLI | The repository includes a Python CLI that validates job specifications and displays capability-based provider candidates. It does not submit these jobs to cloud providers. |
 
 ## What is partial or not implemented
 
 - **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool still accepts the token manually and does not launch Google sign-in or refresh expired tokens. HTTP 401 guidance calls out expired or invalid tokens; HTTP 403 guidance covers the Colab scope, API access, and a quota project if required. Native PKCE still needs a registered Android OAuth client and real-account verification.
+- **Google setup cost and access:** Registering an OAuth client does not itself incur a fee. Google’s Colab MCP setup currently asks for a Cloud project with billing enabled, so the full setup is not guaranteed to be charge-free. Native sign-in is deferred until a billing-project decision and Android client configuration are available.
 - **Provider-specific integrations:** The catalog is broader than the current adapters. Kaggle, Hugging Face, Lightning AI, GitHub Actions, and the user-owned worker do not yet have complete built-in connection and execution flows. They can only be used through an MCP endpoint the user supplies, and their tools determine what actions are possible.
 - **Availability and quotas:** There is no unified live GPU inventory or quota monitor. Providers that do not report live status remain unknown.
 - **Language support:** English is the only bundled language. A language selector should wait until translated resources exist.
 - **Provider auth abstraction:** Provider metadata now supplies labels, help, and documentation links, but native OAuth, API-key, custom-header, SSH, and local-worker strategies still need real provider adapters.
 - **Job lifecycle:** HyperPool can preserve a local history of calls, but does not reconnect to provider jobs after restart, stream logs continuously, or provide a general cancel/resume workflow.
+- **Credential removal:** Providers now have a confirmed “Disconnect and forget” action that removes HyperPool’s local connection and saved credential. This does not revoke the provider’s OAuth grant or terminate a remote runtime.
 - **Project files:** There is no general project upload, dataset browser, or artifact download workflow yet.
 
 ## Recommended roadmap
@@ -52,7 +54,7 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ### Priority 2: Improve project and job workflows
 
-7. Add a clear disconnect/revoke action for saved provider credentials and consider encrypting locally stored job outputs.
+7. Add provider-specific remote credential revocation where the provider exposes a documented endpoint; local disconnect/forget and output encryption are implemented.
 8. Add job details with streamed output, cancellation where the provider supports it, and safe retries that do not accidentally submit duplicate work.
 9. Add project file and dataset transfer for providers that expose documented upload and download APIs.
 10. Build the user-owned worker as a separate, explicitly paired agent with clear permissions and a secure transport.

@@ -15,6 +15,7 @@ internal data class McpConnection(
     val sessionId: String?,
     val modernProtocol: Boolean,
     val tools: List<McpTool>,
+    val toolsDiscoveredAtMillis: Long = System.currentTimeMillis(),
 )
 
 internal data class McpTool(

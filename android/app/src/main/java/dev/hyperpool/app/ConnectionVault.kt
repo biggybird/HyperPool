@@ -42,15 +42,27 @@ internal class ConnectionVault(context: Context) {
     }
 
     fun write(connections: Map<String, McpConnection>) {
+        writeStored(
+            connections.map { (providerId, connection) ->
+                StoredConnection(providerId, connection.endpoint, connection.accessToken)
+            },
+        )
+    }
+
+    fun remove(providerId: String) {
+        writeStored(read().filterNot { it.providerId == providerId })
+    }
+
+    private fun writeStored(connections: List<StoredConnection>) {
         if (connections.isEmpty()) {
-            preferences.edit().clear().commit()
+            check(preferences.edit().clear().commit()) { "Could not remove saved provider credentials." }
             return
         }
         val payload = JSONArray()
-        connections.forEach { (providerId, connection) ->
+        connections.forEach { connection ->
             payload.put(
                 JSONObject()
-                    .put("providerId", providerId)
+                    .put("providerId", connection.providerId)
                     .put("endpoint", connection.endpoint)
                     .put("accessToken", connection.accessToken),
             )
