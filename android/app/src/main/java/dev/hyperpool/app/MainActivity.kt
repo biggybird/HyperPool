@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
@@ -48,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,9 +100,14 @@ private fun HyperPoolApp() {
     var selectedProvider by remember { mutableStateOf("kaggle") }
     var command by remember { mutableStateOf("") }
     var connectTarget by remember { mutableStateOf<ProviderInfo?>(null) }
+    var running by remember { mutableStateOf(false) }
+    var runOutput by remember { mutableStateOf("") }
+    var runError by remember { mutableStateOf<String?>(null) }
     val connections = remember { mutableStateMapOf<String, McpConnection>() }
+    val scope = rememberCoroutineScope()
     val selectedName = providerCatalog.first { it.id == selectedProvider }.name
     val selectedConnection = connections[selectedProvider]
+    val selectedCommandTool = selectedConnection?.let(McpClient::commandTool)
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -137,7 +145,11 @@ private fun HyperPoolApp() {
                             provider = provider,
                             selected = selectedProvider == provider.id,
                             connection = connections[provider.id],
-                            onSelect = { selectedProvider = provider.id },
+                            onSelect = {
+                                selectedProvider = provider.id
+                                runOutput = ""
+                                runError = null
+                            },
                             onConnect = { connectTarget = provider },
                         )
                         Spacer(Modifier.height(10.dp))
@@ -154,8 +166,28 @@ private fun HyperPoolApp() {
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = { },
-                    enabled = false,
+                    onClick = {
+                        if (command.isBlank()) {
+                            runError = "Enter a command first."
+                            return@Button
+                        }
+                        val connection = selectedConnection ?: return@Button
+                        runError = null
+                        runOutput = ""
+                        running = true
+                        scope.launch {
+                            try {
+                                runOutput = withContext(Dispatchers.IO) {
+                                    McpClient.executeCommand(connection, command)
+                                }.ifBlank { "(Command completed with no output.)" }
+                            } catch (error: Exception) {
+                                runError = error.message ?: "Command failed."
+                            } finally {
+                                running = false
+                            }
+                        }
+                    },
+                    enabled = selectedConnection != null && selectedCommandTool != null && !running,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -163,19 +195,27 @@ private fun HyperPoolApp() {
                         disabledContentColor = Color(0xFF9AA985),
                     ),
                 ) {
-                    Text("Run command", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (running) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Lime, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (running) "Running…" else "Run command", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (selectedConnection == null) {
-                        "Connect a provider to enable command execution."
-                    } else {
-                        "${selectedConnection.tools.size} MCP tools found. Command dispatch comes next."
+                    when {
+                        selectedConnection == null -> "Connect a provider to enable command execution."
+                        selectedCommandTool == null -> "This server has no supported command tool. Open Manage to inspect its tools."
+                        else -> "Runs through MCP tool ${selectedCommandTool.name}."
                     },
                     color = Muted,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
+                if (runError != null || runOutput.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    CommandResult(error = runError, output = runOutput, toolName = selectedCommandTool?.name)
+                }
                 Spacer(Modifier.height(26.dp))
                 FooterNote(connected = connections.isNotEmpty())
             }
@@ -458,7 +498,7 @@ private fun ConnectInfoDialog(
                     Text("Connected: ${it.serverName}", color = Lime, fontSize = 13.sp)
                     if (it.tools.isNotEmpty()) {
                         Spacer(Modifier.height(5.dp))
-                        Text("Tools: ${it.tools.joinToString()}", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                        Text("Tools: ${it.tools.joinToString { tool -> tool.name }}", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                 }
             }
@@ -492,6 +532,36 @@ private fun ConnectInfoDialog(
             ) { Text(if (connecting) "Connecting…" else "Connect", fontWeight = FontWeight.Bold) }
         },
     )
+}
+
+@Composable
+private fun CommandResult(error: String?, output: String, toolName: String?) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (error == null) Line else Color(0xFF70413B)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(
+                if (error == null) "Command output · ${toolName.orEmpty()}" else "Command failed",
+                color = if (error == null) Lime else Color(0xFFFFA69A),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            SelectionContainer {
+                Text(
+                    error ?: output,
+                    modifier = Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                    color = Color(0xFFE7EEE5),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+    }
 }
 
 @Composable

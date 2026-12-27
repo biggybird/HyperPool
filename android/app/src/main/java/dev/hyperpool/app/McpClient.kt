@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 internal data class McpConnection(
     val endpoint: String,
@@ -12,7 +13,13 @@ internal data class McpConnection(
     val protocolVersion: String,
     val sessionId: String?,
     val modernProtocol: Boolean,
-    val tools: List<String>,
+    val tools: List<McpTool>,
+)
+
+internal data class McpTool(
+    val name: String,
+    val description: String,
+    val inputSchema: JSONObject,
 )
 
 internal object McpClient {
@@ -20,6 +27,7 @@ internal object McpClient {
     private const val LEGACY_VERSION = "2025-11-25"
     private const val CLIENT_NAME = "HyperPool Android"
     private const val CLIENT_VERSION = "0.1.0"
+    private val nextCommandRequestId = AtomicInteger(100)
 
     fun connect(endpointText: String, accessToken: String): McpConnection {
         val endpoint = endpointText.trim()
@@ -57,7 +65,7 @@ internal object McpClient {
             ensureSuccess(toolsResult, "list tools")
             return McpConnection(
                 endpoint, accessToken, serverName, serverVersion, modernProbe.sessionId, true,
-                toolNames(toolsResult.response),
+                tools(toolsResult.response),
             )
         }
 
@@ -92,8 +100,54 @@ internal object McpClient {
             ?.takeIf { it.isNotBlank() } ?: "MCP server"
         return McpConnection(
             endpoint, accessToken, serverName, selectedVersion, sessionId, false,
-            toolNames(toolsResult.response),
+            tools(toolsResult.response),
         )
+    }
+
+    fun commandTool(connection: McpConnection): McpTool? = connection.tools.firstOrNull { tool ->
+        val normalizedName = tool.name.lowercase().replace('-', '_')
+        if (normalizedName !in setOf(
+                "run_command", "execute_command", "exec_command", "run_shell",
+                "execute_shell", "shell", "shell_execute", "terminal_run",
+            )
+        ) return@firstOrNull false
+
+        val properties = tool.inputSchema.optJSONObject("properties") ?: return@firstOrNull false
+        val commandField = listOf("command", "cmd", "command_line", "script")
+            .firstOrNull { key -> properties.optJSONObject(key)?.optString("type") == "string" }
+            ?: return@firstOrNull false
+        val required = tool.inputSchema.optJSONArray("required") ?: JSONArray()
+        (0 until required.length()).all { required.optString(it) == commandField }
+    }
+
+    fun executeCommand(connection: McpConnection, command: String): String {
+        require(command.isNotBlank()) { "Enter a command first." }
+        val tool = commandTool(connection)
+            ?: throw IllegalStateException("This MCP server does not expose a supported command-execution tool.")
+        val properties = tool.inputSchema.optJSONObject("properties") ?: JSONObject()
+        val commandField = listOf("command", "cmd", "command_line", "script")
+            .firstOrNull { key -> properties.optJSONObject(key)?.optString("type") == "string" }
+            ?: throw IllegalStateException("The command tool has no supported string input.")
+        val arguments = JSONObject().put(commandField, command)
+        val params = JSONObject().put("name", tool.name).put("arguments", arguments)
+        val response = request(
+            connection.endpoint,
+            connection.accessToken,
+            connection.protocolVersion,
+            connection.sessionId,
+            "tools/call",
+            nextCommandRequestId.getAndIncrement(),
+            params,
+            connection.modernProtocol,
+            tool.name,
+        )
+        ensureSuccess(response, "run command")
+        val result = response.response?.optJSONObject("result")
+            ?: throw IllegalStateException("MCP tool returned no result.")
+        if (result.optBoolean("isError")) {
+            throw IllegalStateException(contentText(result).ifBlank { "The MCP command tool reported an error." })
+        }
+        return contentText(result).ifBlank { result.optJSONObject("structuredContent")?.toString().orEmpty() }
     }
 
     private data class RpcResponse(
@@ -112,6 +166,7 @@ internal object McpClient {
         id: Int?,
         params: JSONObject,
         modern: Boolean,
+        toolName: String? = null,
     ): RpcResponse {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -126,6 +181,7 @@ internal object McpClient {
             if (modern) {
                 setRequestProperty("MCP-Protocol-Version", protocolVersion)
                 setRequestProperty("Mcp-Method", method)
+                if (toolName != null) setRequestProperty("Mcp-Name", toolName)
             } else if (method != "initialize" && method != "notifications/initialized") {
                 setRequestProperty("MCP-Protocol-Version", protocolVersion)
             }
@@ -183,10 +239,25 @@ internal object McpClient {
         }
     }
 
-    private fun toolNames(response: JSONObject?): List<String> {
+    private fun tools(response: JSONObject?): List<McpTool> {
         val tools: JSONArray = response?.optJSONObject("result")?.optJSONArray("tools") ?: JSONArray()
         return (0 until tools.length()).mapNotNull { index ->
-            tools.optJSONObject(index)?.optString("name")?.takeIf { it.isNotBlank() }
+            tools.optJSONObject(index)?.let { item ->
+                item.optString("name").takeIf { it.isNotBlank() }?.let { name ->
+                    McpTool(
+                        name = name,
+                        description = item.optString("description"),
+                        inputSchema = item.optJSONObject("inputSchema") ?: JSONObject(),
+                    )
+                }
+            }
         }
+    }
+
+    private fun contentText(result: JSONObject): String {
+        val content = result.optJSONArray("content") ?: return ""
+        return (0 until content.length()).mapNotNull { index ->
+            content.optJSONObject(index)?.takeIf { it.optString("type") == "text" }?.optString("text")
+        }.joinToString("\n")
     }
 }
