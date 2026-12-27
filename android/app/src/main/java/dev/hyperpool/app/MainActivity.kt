@@ -78,7 +78,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
@@ -409,9 +408,9 @@ private fun HyperPoolApp(resumeVersion: Int) {
                 ?: Regex("\\b(401|403)\\b").find(detail)?.value?.toIntOrNull()
             return if (providerId == "colab") {
                 if (statusCode == 401) {
-                    "Google Colab rejected this request (HTTP 401). Add a current Google OAuth access token with the Colab scope in Providers → Manage Google Colab, then retry."
+                    "Google Colab rejected this request (HTTP 401). The access token may be expired or invalid. Add a current Google OAuth token with the Colab scope in Providers → Manage Google Colab, then retry."
                 } else if (statusCode == 403) {
-                    "Google Colab denied this request (HTTP 403). Check that the token has the Colab scope and that Colab API access is enabled for the account."
+                    "Google Colab denied this request (HTTP 403). Check that the token includes the Colab scope, Colab API access is enabled, and a quota project is configured if Google requires one."
                 } else {
                     detail.ifBlank { "Google Colab requires valid authorization. Update the token, then retry." }
                 }
@@ -804,7 +803,7 @@ private fun HyperPoolApp(resumeVersion: Int) {
                             accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
                             onOpenSettings = { showSettings() },
                             onOpenProviders = { screen = AppScreen.PROVIDERS },
-                            onOpenTools = { showTools() },
+                            onOpenTools = { toolProviderId = selectedProvider; showTools() },
                             onManageAccess = {
                                 retryAfterColabAuth = isColabCode
                                 connectTarget = selectedProviderInfo
@@ -1088,8 +1087,17 @@ private fun TerminalScreen(
         BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.Bottom) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Terminal", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Write code and see the real provider output.", color = SecondaryText, fontSize = 13.sp)
+                Text(if (commandTool == null) "Provider workspace" else "Terminal", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        connection == null -> "Connect a provider to get started."
+                        commandTool == null -> "Browse and call the MCP tools this provider offers."
+                        isColabCode -> "Write Python and run it in a Colab runtime."
+                        else -> "Write a command and see the provider output."
+                    },
+                    color = SecondaryText,
+                    fontSize = 13.sp,
+                )
             }
             StatusPill(
                 label = connectionState.label,
@@ -1118,81 +1126,101 @@ private fun TerminalScreen(
                 Text("Change", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        CardShell {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (isColabCode) "PYTHON CODE" else "COMMAND", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, modifier = Modifier.weight(1f))
-                    Text("Monospace", color = MutedText, fontSize = 11.sp)
-                }
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = onCommandChange,
-                    modifier = Modifier.fillMaxWidth().height(if (isColabCode) 196.dp else 150.dp),
-                    enabled = !authorizationRequired,
-                    textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp),
-                    placeholder = {
-                        Text(
-                            if (isColabCode) "print(\"Hello from Colab\")\n2 + 2" else "python train.py --epochs 10",
-                            color = MutedText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                        )
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = inputColors(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = onRun,
-                    enabled = !running && connection != null && commandTool != null && (authorizationRequired || command.isNotBlank()),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LimeStrong,
-                        contentColor = OnAccent,
-                        disabledContainerColor = Raised,
-                        disabledContentColor = MutedText,
-                    ),
-                ) {
-                    if (running) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Lime, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
+        if (commandTool != null) {
+            CardShell {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isColabCode) "PYTHON CODE" else "COMMAND", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, modifier = Modifier.weight(1f))
+                        Text("Monospace", color = MutedText, fontSize = 11.sp)
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = onCommandChange,
+                        modifier = Modifier.fillMaxWidth().height(if (isColabCode) 196.dp else 150.dp),
+                        enabled = !authorizationRequired,
+                        textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp),
+                        placeholder = {
+                            Text(
+                                if (isColabCode) "print(\"Hello from Colab\")\n2 + 2" else "python train.py --epochs 10",
+                                color = MutedText,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = inputColors(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onRun,
+                        enabled = !running && connection != null && (authorizationRequired || command.isNotBlank()),
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LimeStrong,
+                            contentColor = OnAccent,
+                            disabledContainerColor = Raised,
+                            disabledContentColor = MutedText,
+                        ),
+                    ) {
+                        if (running) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Lime, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            if (running) runStatus ?: "Working…"
+                            else if (authorizationRequired) "Authorize to run"
+                            else if (isColabCode) "Run Python" else "Run command",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        if (running) runStatus ?: "Working…"
-                        else if (connectionState is ProviderConnectionState.AuthorizationRequired) "Authorize to run"
-                        else if (isColabCode) "Run Python" else "Run command",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        when {
+                            connection == null -> "Connect an MCP server from Providers to continue."
+                            authorizationRequired -> "Update provider credentials to unlock the editor and run code."
+                            command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
+                            isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
+                            else -> "Submits this text to ${commandTool.name} on ${provider.name}."
+                        },
+                        color = MutedText,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        connection == null -> "Connect an MCP server from Providers to continue."
-                        authorizationRequired -> "Update provider credentials to unlock the editor and run code."
-                        commandTool == null -> "This server has no command runner. Open MCP tools to inspect and call the tools it does provide."
-                        command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
-                        isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
-                        else -> "Submits this text to ${commandTool.name} on ${provider.name}."
-                    },
-                    color = if (commandTool == null && connection != null) Warning else MutedText,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
+            }
+        } else {
+            CardShell {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (connection == null) "No provider connected" else "MCP tools are available",
+                        color = PrimaryText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (connection == null) "Choose a provider and connect its MCP endpoint to start working."
+                        else "${connection.tools.size} tools are available from ${provider.name}. This provider does not expose a supported command runner.",
+                        color = SecondaryText,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    ButtonPrimary(
+                        if (connection == null) "Choose a provider" else "Open MCP tool console",
+                        if (connection == null) onOpenProviders else onOpenTools,
+                        Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
         if (connectionState is ProviderConnectionState.AuthorizationRequired) {
             ButtonSecondary("Manage ${provider.name} access", onManageAccess, Modifier.fillMaxWidth())
         }
         if (runStatus != null) StatusLine(runStatus, runError != null)
-        if (runError != null || runOutput.isNotBlank()) {
+        if (commandTool != null && (runError != null || runOutput.isNotBlank())) {
             OutputPanel(status = runStatus, error = runError, output = runOutput, toolName = commandTool?.name)
-        }
-        if (connection != null && commandTool == null) {
-            ButtonSecondary("Open MCP tool console", onOpenTools, Modifier.fillMaxWidth())
-            InfoPanel("A command line can run only when a provider exposes a command tool. Other MCP tools are available in the tool console.")
         }
     }
 }
@@ -1303,14 +1331,11 @@ private fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Eyebrow("ABOUT")
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(36.dp).background(Lime, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                        Image(
-                            painterResource(R.drawable.ic_hyperpool_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp),
-                            colorFilter = ColorFilter.tint(OnAccent),
-                        )
-                    }
+                    Image(
+                        painterResource(R.drawable.hyperpool_logo),
+                        contentDescription = "HyperPool logo",
+                        modifier = Modifier.size(36.dp),
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text("HyperPool", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1716,12 +1741,11 @@ private fun hasInvalidNumericDraft(tool: McpTool, drafts: Map<String, String>): 
 @Composable
 private fun BrandHeader(onAction: () -> Unit, isBack: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
-        Box(
-            modifier = Modifier.size(36.dp).background(Lime, RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(painterResource(R.drawable.ic_hyperpool_logo), contentDescription = null, modifier = Modifier.size(26.dp), colorFilter = ColorFilter.tint(OnAccent))
-        }
+        Image(
+            painter = painterResource(R.drawable.hyperpool_logo),
+            contentDescription = "HyperPool logo",
+            modifier = Modifier.size(36.dp),
+        )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("HyperPool", color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)

@@ -15,11 +15,11 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 | # | Feature group | Current state |
 |---|---|---|
-| 1 | Android app, navigation, and brand | Home, Providers, Terminal, Jobs, Settings, and MCP Tools are implemented in Kotlin and Jetpack Compose. A custom adaptive launcher icon, monochrome icon, splash mark, and shared in-app vector mark are included. |
+| 1 | Android app, navigation, and brand | Home, Providers, Terminal, Jobs, Settings, and MCP Tools are implemented in Kotlin and Jetpack Compose. The supplied star JPG is used in-app, on the adaptive launcher icon, and on the Android splash screen; Android 13 themed icons use a matching monochrome star. |
 | 2 | Provider catalog | The app lists Kaggle, Google Colab, Hugging Face, Lightning AI, GitHub Actions, and a user-owned worker. Provider cards show logos and avoid GPU status noise for disconnected GPU providers. |
 | 3 | MCP connection and discovery | Users can enter an HTTPS MCP endpoint and bearer token. HyperPool negotiates MCP, discovers tools, and reads their descriptions and input schemas. Saved endpoints and tokens are optional and encrypted with an Android Keystore AES-GCM key. |
 | 4 | MCP tool console | Common schema types render as text, numeric, boolean, and enum controls. Required fields and types are checked before calls; advanced JSON remains available for nested values and unusual schemas. |
-| 5 | Command terminal | Recognized command tools can run when their schemas match the supported command input. Drafts are separate per provider. The editor locks when authorization is rejected and unlocks after credentials are updated. |
+| 5 | Context-aware terminal | A command editor appears only when a connected provider exposes a supported execution tool. Other providers route straight to their MCP tool console, and a disconnected provider gets a connect prompt instead of an inactive command box. Drafts are separate per provider. |
 | 6 | Google Colab code workflow | HyperPool recognizes Colab's `execute_code`, lists runtimes and eligible runtime types, creates a runtime after explicit choice, opens or reuses a kernel session, and submits Python with an execution ID. |
 | 7 | Connection and authorization status | Screens use common connection labels. Colab access is checked on provider selection, app resume, and connection setup. Missing or rejected credentials lead to an inline recovery path; saved credentials from runtime recovery retry runtime listing. GPU availability stays unknown unless a provider reports it. |
 | 8 | Application settings | Settings now owns appearance (System, Light, Dark, and Lime/Blue/Violet accents), privacy choices, About, repository and bug-report links, and collapsed developer tools. Provider management stays in Providers. |
@@ -28,7 +28,7 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## What is partial or not implemented
 
-- **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool still accepts the token manually and does not launch Google sign-in or refresh expired tokens. Native PKCE needs a registered Android OAuth client and real-account verification.
+- **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool still accepts the token manually and does not launch Google sign-in or refresh expired tokens. HTTP 401 guidance calls out expired or invalid tokens; HTTP 403 guidance covers the Colab scope, API access, and a quota project if required. Native PKCE still needs a registered Android OAuth client and real-account verification.
 - **Provider-specific integrations:** The catalog is broader than the current adapters. Kaggle, Hugging Face, Lightning AI, GitHub Actions, and the user-owned worker do not yet have complete built-in connection and execution flows. They can only be used through an MCP endpoint the user supplies, and their tools determine what actions are possible.
 - **Availability and quotas:** There is no unified live GPU inventory or quota monitor. Providers that do not report live status remain unknown.
 - **Language support:** English is the only bundled language. A language selector should wait until translated resources exist.
@@ -73,4 +73,4 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## Current build
 
-The Android debug APK is produced by the repository's GitHub Actions workflow. The latest recorded run passed: [Android build 52113209931](https://github.com/biggybird/HyperPool/actions/runs/52113209931).
+The Android debug APK is produced by the repository's GitHub Actions workflow. The last recorded run before the supplied logo and Terminal-routing updates passed: [Android build 52113209931](https://github.com/biggybird/HyperPool/actions/runs/52113209931).
