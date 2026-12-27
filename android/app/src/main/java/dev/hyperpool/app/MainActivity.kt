@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +37,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF101310)
 private val Panel = Color(0xFF191D19)
@@ -82,13 +91,16 @@ private fun HyperPoolApp() {
     var selectedProvider by remember { mutableStateOf("kaggle") }
     var command by remember { mutableStateOf("") }
     var connectTarget by remember { mutableStateOf<ProviderInfo?>(null) }
+    val connections = remember { mutableStateMapOf<String, McpConnection>() }
     val selectedName = providerCatalog.first { it.id == selectedProvider }.name
+    val selectedConnection = connections[selectedProvider]
 
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(top = 22.dp, bottom = 32.dp),
@@ -104,6 +116,7 @@ private fun HyperPoolApp() {
                     ProviderCard(
                         provider = provider,
                         selected = selectedProvider == provider.id,
+                        connection = connections[provider.id],
                         onSelect = { selectedProvider = provider.id },
                         onConnect = { connectTarget = provider },
                     )
@@ -133,19 +146,31 @@ private fun HyperPoolApp() {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Connect a provider to enable command execution.",
+                    if (selectedConnection == null) {
+                        "Connect a provider to enable command execution."
+                    } else {
+                        "${selectedConnection.tools.size} MCP tools found. Command dispatch comes next."
+                    },
                     color = Muted,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
                 Spacer(Modifier.height(26.dp))
-                FooterNote()
+                FooterNote(connected = connections.isNotEmpty())
             }
         }
     }
 
     connectTarget?.let { target ->
-        ConnectInfoDialog(provider = target, onDismiss = { connectTarget = null })
+        ConnectInfoDialog(
+            provider = target,
+            existing = connections[target.id],
+            onConnected = { connection ->
+                connections[target.id] = connection
+                connectTarget = null
+            },
+            onDismiss = { connectTarget = null },
+        )
     }
 }
 
@@ -214,6 +239,7 @@ private fun SectionHeading(title: String, detail: String) {
 private fun ProviderCard(
     provider: ProviderInfo,
     selected: Boolean,
+    connection: McpConnection?,
     onSelect: () -> Unit,
     onConnect: () -> Unit,
 ) {
@@ -247,14 +273,17 @@ private fun ProviderCard(
                 Text(provider.note, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(7.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).background(Muted, CircleShape))
+                    Box(Modifier.size(7.dp).background(if (connection == null) Muted else Lime, CircleShape))
                     Spacer(Modifier.width(6.dp))
-                    Text("Not connected", color = Muted, fontSize = 11.sp)
-                    Spacer(Modifier.width(9.dp))
-                    Text("·", color = Muted, fontSize = 11.sp)
-                    Spacer(Modifier.width(9.dp))
-                    Text("Availability unknown", color = Muted, fontSize = 11.sp)
+                    Text(
+                        if (connection == null) "Not connected" else "MCP connected · ${connection.tools.size} tools",
+                        color = if (connection == null) Muted else Lime,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+                Text("GPU availability: unknown", color = Muted, fontSize = 11.sp, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(
@@ -264,7 +293,7 @@ private fun ProviderCard(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(40.dp),
             ) {
-                Text("Connect", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (connection == null) "Connect" else "Manage", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -319,7 +348,7 @@ private fun CommandEditor(
 }
 
 @Composable
-private fun FooterNote() {
+private fun FooterNote(connected: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +356,11 @@ private fun FooterNote() {
         Text("ⓘ", color = Lime, fontSize = 16.sp)
         Spacer(Modifier.width(10.dp))
         Text(
-            "Provider connections and job dispatch are coming next. No provider account is connected yet.",
+            if (connected) {
+                "MCP connection works and tools are listed. Running provider jobs is the next step."
+            } else {
+                "Connect an MCP server to inspect its tools. HyperPool does not yet submit provider jobs."
+            },
             color = Muted,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -336,28 +369,90 @@ private fun FooterNote() {
 }
 
 @Composable
-private fun ConnectInfoDialog(provider: ProviderInfo, onDismiss: () -> Unit) {
+private fun ConnectInfoDialog(
+    provider: ProviderInfo,
+    existing: McpConnection?,
+    onConnected: (McpConnection) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var endpoint by remember(provider.id) { mutableStateOf(existing?.endpoint.orEmpty()) }
+    var token by remember(provider.id) { mutableStateOf(existing?.accessToken.orEmpty()) }
+    var connecting by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PanelRaised,
         title = { Text("Connect ${provider.name}", color = Color.White) },
         text = {
-            Column {
-                Text("Provider connection is not implemented yet.", color = Color(0xFFE2E9E0), fontSize = 14.sp)
+            Column(
+                modifier = Modifier
+                    .height(360.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text("Connect an MCP server for ${provider.name}.", color = Color(0xFFE2E9E0), fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it; failure = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("MCP server URL") },
+                    placeholder = { Text("https://server.example/mcp") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it; failure = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Bearer token (optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "HyperPool will use a supported provider integration or an MCP server when one is available. This provider is not connected, and its live availability is unknown.",
+                    "HyperPool checks the MCP endpoint and lists its tools. Use a server you trust. The token stays in memory and is not saved to disk.",
                     color = Muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 )
+                failure?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, color = Color(0xFFFFA69A), fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                if (connecting) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Connecting and discovering tools…", color = Lime, fontSize = 13.sp)
+                }
+                existing?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Connected: ${it.serverName}", color = Lime, fontSize = 13.sp)
+                    if (it.tools.isNotEmpty()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text("Tools: ${it.tools.joinToString()}", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = onDismiss,
+                enabled = endpoint.isNotBlank() && !connecting,
+                onClick = {
+                    connecting = true
+                    failure = null
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) { McpClient.connect(endpoint, token) }
+                            onConnected(result)
+                        } catch (error: Exception) {
+                            failure = error.message ?: "Could not connect to this MCP server."
+                            connecting = false
+                        }
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
-            ) { Text("Got it", fontWeight = FontWeight.Bold) }
+            ) { Text(if (connecting) "Connecting…" else "Connect", fontWeight = FontWeight.Bold) }
         },
     )
 }

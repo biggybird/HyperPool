@@ -4,7 +4,9 @@ HyperPool is an open-source control plane for launching portable jobs across clo
 
 ## Current status
 
-The repo contains a native Android UI foundation and a dependency-free Python CLI for validating job specifications and showing capability-based provider candidates. The Android screen lists providers, lets the user select one, and includes a large command editor. Provider authentication, MCP handshakes, job submission, live quota checks, and failover are not implemented yet. Until a provider actually reports status, availability is shown as unknown.
+The repo contains a native Android app and a Python CLI for validating job specifications and showing capability-based provider candidates. The Android screen lists providers, lets the user select one, accepts an HTTPS MCP endpoint and optional bearer token, performs MCP protocol discovery (with legacy handshake fallback), and displays the server's tools. It does not yet invoke tools or submit provider jobs. Until a provider actually reports status, GPU availability is shown as unknown.
+
+The MCP client currently supports Streamable HTTP. The bearer token is held in memory only and is not persisted. See the [MCP Streamable HTTP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) for protocol details.
 
 ## Android app
 
