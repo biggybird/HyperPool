@@ -35,6 +35,15 @@ internal data class ColabExecution(
     val truncated: Boolean,
 )
 
+internal class McpHttpException(
+    val statusCode: Int,
+    action: String,
+    detail: String?,
+) : IllegalStateException(
+    detail?.takeIf { it.isNotBlank() }?.let { "Could not $action: $it" }
+        ?: "Could not $action (HTTP $statusCode).",
+)
+
 internal object McpClient {
     private const val MODERN_VERSION = "2026-07-28"
     private const val LEGACY_VERSION = "2025-11-25"
@@ -83,7 +92,7 @@ internal object McpClient {
         }
 
         if (modernProbe.status == 401 || modernProbe.status == 403) {
-            throw IllegalStateException("The MCP server rejected the connection. Check its URL and access token.")
+            throw McpHttpException(modernProbe.status, "connect to MCP server", modernProbe.error)
         }
 
         val initParams = JSONObject()
@@ -316,9 +325,19 @@ internal object McpClient {
 
     private fun ensureSuccess(response: RpcResponse, action: String) {
         if (response.status !in 200..299) {
+            if (response.status == 401 || response.status == 403) {
+                throw McpHttpException(response.status, action, response.error)
+            }
             throw IllegalStateException(response.error?.let { "Could not $action: $it" } ?: "Could not $action (HTTP ${response.status}).")
         }
         if (response.response?.has("error") == true) {
+            val normalized = response.error.orEmpty().uppercase()
+            if (normalized.contains("UNAUTHENTICATED") || normalized.contains("INVALID_TOKEN")) {
+                throw McpHttpException(401, action, response.error)
+            }
+            if (normalized.contains("PERMISSION_DENIED") || normalized.contains("INSUFFICIENT_SCOPE")) {
+                throw McpHttpException(403, action, response.error)
+            }
             throw IllegalStateException(response.error?.let { "Could not $action: $it" } ?: "MCP server returned an error.")
         }
     }

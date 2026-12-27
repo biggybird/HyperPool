@@ -2,10 +2,12 @@ package dev.hyperpool.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,18 +26,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -46,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -59,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -88,27 +99,47 @@ private val MutedText = Color(0xFF778276)
 private val Success = Color(0xFF7DDA8B)
 private val Warning = Color(0xFFE8BD69)
 private val ErrorColor = Color(0xFFF07878)
+private val DefaultTypography = Typography()
+private val HyperPoolTypography = Typography(
+    displayLarge = DefaultTypography.displayLarge.copy(fontFamily = FontFamily.SansSerif),
+    displayMedium = DefaultTypography.displayMedium.copy(fontFamily = FontFamily.SansSerif),
+    displaySmall = DefaultTypography.displaySmall.copy(fontFamily = FontFamily.SansSerif),
+    headlineLarge = DefaultTypography.headlineLarge.copy(fontFamily = FontFamily.SansSerif),
+    headlineMedium = DefaultTypography.headlineMedium.copy(fontFamily = FontFamily.SansSerif),
+    headlineSmall = DefaultTypography.headlineSmall.copy(fontFamily = FontFamily.SansSerif),
+    titleLarge = DefaultTypography.titleLarge.copy(fontFamily = FontFamily.SansSerif),
+    titleMedium = DefaultTypography.titleMedium.copy(fontFamily = FontFamily.SansSerif),
+    titleSmall = DefaultTypography.titleSmall.copy(fontFamily = FontFamily.SansSerif),
+    bodyLarge = DefaultTypography.bodyLarge.copy(fontFamily = FontFamily.SansSerif),
+    bodyMedium = DefaultTypography.bodyMedium.copy(fontFamily = FontFamily.SansSerif),
+    bodySmall = DefaultTypography.bodySmall.copy(fontFamily = FontFamily.SansSerif),
+    labelLarge = DefaultTypography.labelLarge.copy(fontFamily = FontFamily.SansSerif),
+    labelMedium = DefaultTypography.labelMedium.copy(fontFamily = FontFamily.SansSerif),
+    labelSmall = DefaultTypography.labelSmall.copy(fontFamily = FontFamily.SansSerif),
+)
 
 private data class ProviderInfo(
     val id: String,
     val name: String,
-    val mark: String,
+    val logoRes: Int?,
     val note: String,
     val gpu: Boolean,
 )
 
 private val providerCatalog = listOf(
-    ProviderInfo("kaggle", "Kaggle", "K", "Notebook · GPU access varies", true),
-    ProviderInfo("colab", "Google Colab", "C", "Notebook · CPU, GPU, or TPU", true),
-    ProviderInfo("huggingface", "Hugging Face", "H", "Spaces · hardware varies", true),
-    ProviderInfo("lightning", "Lightning AI", "L", "Free tier and credits vary", true),
-    ProviderInfo("github", "GitHub Actions", "GH", "Hosted CPU workflows", false),
-    ProviderInfo("byo", "Your own worker", "+", "Your device or server", true),
+    ProviderInfo("kaggle", "Kaggle", R.drawable.provider_kaggle, "Notebook · GPU access varies", true),
+    ProviderInfo("colab", "Google Colab", R.drawable.provider_colab, "Notebook · CPU, GPU, or TPU", true),
+    ProviderInfo("huggingface", "Hugging Face", R.drawable.provider_huggingface, "Spaces · hardware varies", true),
+    ProviderInfo("lightning", "Lightning AI", R.drawable.provider_lightning, "Free tier and credits vary", true),
+    ProviderInfo("github", "GitHub Actions", R.drawable.provider_github_actions, "Hosted CPU workflows", false),
+    ProviderInfo("byo", "Your own worker", null, "Your device or server", true),
 )
 
 private enum class AppScreen(val title: String) {
-    HOME("Home"), PROVIDERS("Providers"), TERMINAL("Terminal"), JOBS("Jobs"),
+    HOME("Home"), PROVIDERS("Providers"), TERMINAL("Terminal"), JOBS("Jobs"), SETTINGS("Settings"), TOOLS("MCP tools"),
 }
+
+private enum class AccessState { UNVERIFIED, CONFIRMED, AUTH_REQUIRED }
 
 private data class RuntimeEntry(
     val name: String,
@@ -160,6 +191,8 @@ class MainActivity : ComponentActivity() {
 private fun HyperPoolApp() {
     var selectedProvider by remember { mutableStateOf("colab") }
     var screen by remember { mutableStateOf(AppScreen.HOME) }
+    var settingsReturnScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var toolsReturnScreen by remember { mutableStateOf(AppScreen.SETTINGS) }
     var command by remember { mutableStateOf("") }
     var connectTarget by remember { mutableStateOf<ProviderInfo?>(null) }
     var runtimeChooser by remember { mutableStateOf<RuntimeChooserState?>(null) }
@@ -167,7 +200,14 @@ private fun HyperPoolApp() {
     var runStatus by remember { mutableStateOf<String?>(null) }
     var runOutput by remember { mutableStateOf("") }
     var runError by remember { mutableStateOf<String?>(null) }
+    var toolProviderId by remember { mutableStateOf("colab") }
+    var selectedToolName by remember { mutableStateOf<String?>(null) }
+    var toolArguments by remember { mutableStateOf("{}") }
+    var toolRunning by remember { mutableStateOf(false) }
+    var toolOutput by remember { mutableStateOf("") }
+    var toolError by remember { mutableStateOf<String?>(null) }
     val connections = remember { mutableStateMapOf<String, McpConnection>() }
+    val accessStates = remember { mutableStateMapOf<String, AccessState>() }
     val colabSessions = remember { mutableStateMapOf<String, String>() }
     val pendingRuntimeRequestIds = remember { mutableStateMapOf<String, String>() }
     val jobs = remember { mutableStateListOf<JobRun>() }
@@ -176,6 +216,43 @@ private fun HyperPoolApp() {
     val selectedConnection = connections[selectedProvider]
     val selectedCommandTool = selectedConnection?.let(McpClient::commandTool)
     val isColabCode = selectedCommandTool?.let(McpClient::isColabCodeTool) == true
+
+    fun showSettings() {
+        settingsReturnScreen = screen
+        screen = AppScreen.SETTINGS
+    }
+
+    fun showTools() {
+        toolsReturnScreen = screen
+        if (connections[toolProviderId] == null) {
+            toolProviderId = providerCatalog.firstOrNull { connections[it.id] != null }?.id ?: selectedProvider
+        }
+        screen = AppScreen.TOOLS
+    }
+
+    fun accessError(providerId: String, error: Throwable): String {
+        if (error is McpHttpException && (error.statusCode == 401 || error.statusCode == 403)) {
+            accessStates[providerId] = AccessState.AUTH_REQUIRED
+            return if (providerId == "colab") {
+                if (error.statusCode == 401) {
+                    "Google Colab rejected this request (HTTP 401). Add a current Google OAuth access token with the Colab scope in Providers → Manage Google Colab, then retry."
+                } else {
+                    "Google Colab denied this request (HTTP 403). Check that the token has the Colab scope and that Colab API access is enabled for the account."
+                }
+            } else {
+                "The provider rejected this request (HTTP ${error.statusCode}). Update its credentials in Providers → Manage, then retry."
+            }
+        }
+        return error.message ?: "The provider request failed."
+    }
+
+    fun recordAccessSuccess(providerId: String) {
+        accessStates[providerId] = AccessState.CONFIRMED
+    }
+
+    BackHandler(enabled = screen == AppScreen.SETTINGS || screen == AppScreen.TOOLS) {
+        screen = if (screen == AppScreen.TOOLS) toolsReturnScreen else settingsReturnScreen
+    }
 
     fun addJob(provider: String, text: String, status: String, output: String, failed: Boolean) {
         jobs.add(0, JobRun(provider, text, status, output, failed))
@@ -193,11 +270,12 @@ private fun HyperPoolApp() {
         scope.launch {
             try {
                 val output = withContext(Dispatchers.IO) { McpClient.executeCommand(connection, submittedCommand) }
+                recordAccessSuccess(selectedProvider)
                 runOutput = output.ifBlank { "(Command completed with no output.)" }
                 runStatus = "Completed · $toolName"
                 addJob(providerName, submittedCommand, "Completed", runOutput, false)
             } catch (error: Exception) {
-                runError = error.message ?: "Command failed."
+                runError = accessError(selectedProvider, error)
                 runStatus = "Failed"
                 addJob(providerName, submittedCommand, "Failed", runError.orEmpty(), true)
             } finally {
@@ -220,9 +298,10 @@ private fun HyperPoolApp() {
                     if (runtimes.isNotEmpty()) RuntimeChooserState(runtimes = runtimes)
                     else RuntimeChooserState(runtimes = emptyList(), specs = loadRuntimeSpecs(connection))
                 }
+                recordAccessSuccess("colab")
                 runtimeChooser = state
             } catch (error: Exception) {
-                runtimeChooser = RuntimeChooserState(error = error.message ?: "Could not load Colab runtimes.")
+                runtimeChooser = RuntimeChooserState(error = accessError("colab", error))
             }
         }
     }
@@ -232,11 +311,12 @@ private fun HyperPoolApp() {
         scope.launch {
             try {
                 val specs = withContext(Dispatchers.IO) { loadRuntimeSpecs(connection) }
+                recordAccessSuccess("colab")
                 runtimeChooser = (runtimeChooser ?: RuntimeChooserState()).copy(specs = specs, loading = false, error = null)
             } catch (error: Exception) {
                 runtimeChooser = (runtimeChooser ?: RuntimeChooserState()).copy(
                     loading = false,
-                    error = error.message ?: "Could not load eligible runtime types.",
+                    error = accessError("colab", error),
                 )
             }
         }
@@ -284,6 +364,7 @@ private fun HyperPoolApp() {
                 }
                 colabSessions["${connection.endpoint}|${response.first.name}|"] = response.second
                 colabSessions["${connection.endpoint}|${response.first.name}|${spec?.id.orEmpty()}"] = response.second
+                recordAccessSuccess("colab")
                 if (spec != null) pendingRuntimeRequestIds.remove(createRequestKey)
                 runOutput = response.third.output
                 runError = response.third.error
@@ -291,11 +372,41 @@ private fun HyperPoolApp() {
                 addJob(providerName, submittedCode, if (response.third.error == null) "Completed" else "Failed", response.third.output, response.third.error != null)
                 if (response.third.truncated) runOutput += "\n\n[Output truncated by Colab]"
             } catch (error: Exception) {
-                runError = error.message ?: "Colab execution failed."
+                runError = accessError("colab", error)
                 runStatus = "Failed"
                 addJob(providerName, submittedCode, "Failed", runError.orEmpty(), true)
             } finally {
                 running = false
+            }
+        }
+    }
+
+    fun invokeMcpTool(connection: McpConnection, provider: ProviderInfo, toolName: String, argumentsText: String) {
+        val arguments = try {
+            JSONObject(argumentsText)
+        } catch (_: Exception) {
+            toolError = "Arguments must be a valid JSON object, for example: {\"name\": \"value\"}."
+            toolOutput = ""
+            return
+        }
+        toolRunning = true
+        toolOutput = ""
+        toolError = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    McpClient.callTool(connection, toolName, arguments, "call $toolName")
+                }
+                recordAccessSuccess(provider.id)
+                if (result.isError) throw IllegalStateException(result.text.ifBlank { "The provider reported that this tool call failed." })
+                toolOutput = result.text.ifBlank { result.payload.toString(2) }
+                    .ifBlank { "(Tool completed with no text output.)" }
+                addJob(provider.name, "MCP · $toolName", "Completed", toolOutput, false)
+            } catch (error: Exception) {
+                toolError = accessError(provider.id, error)
+                addJob(provider.name, "MCP · $toolName", "Failed", toolError.orEmpty(), true)
+            } finally {
+                toolRunning = false
             }
         }
     }
@@ -314,6 +425,7 @@ private fun HyperPoolApp() {
             outline = Line,
             error = ErrorColor,
         ),
+        typography = HyperPoolTypography,
     ) {
         CompositionLocalProvider(
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = FontFamily.SansSerif),
@@ -323,12 +435,14 @@ private fun HyperPoolApp() {
                 containerColor = Ink,
                 bottomBar = {
                     NavigationBar(containerColor = Panel, contentColor = SecondaryText) {
-                        AppScreen.entries.forEach { destination ->
+                        listOf(AppScreen.HOME, AppScreen.PROVIDERS, AppScreen.TERMINAL, AppScreen.JOBS).forEach { destination ->
                             val icon = when (destination) {
                                 AppScreen.HOME -> Icons.Outlined.Home
                                 AppScreen.PROVIDERS -> Icons.Outlined.CloudQueue
                                 AppScreen.TERMINAL -> Icons.Outlined.Code
                                 AppScreen.JOBS -> Icons.Outlined.History
+                                AppScreen.SETTINGS -> Icons.Outlined.Settings
+                                AppScreen.TOOLS -> Icons.Outlined.Code
                             }
                             NavigationBarItem(
                                 selected = screen == destination,
@@ -350,8 +464,10 @@ private fun HyperPoolApp() {
                         AppScreen.HOME -> HomeScreen(
                             selected = selectedProviderInfo,
                             selectedConnection = selectedConnection,
-                            connectedCount = connections.size,
+                            accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
+                            linkedCount = connections.size,
                             latestJobs = jobs.take(2),
+                            onOpenSettings = { showSettings() },
                             onOpenTerminal = { screen = AppScreen.TERMINAL },
                             onOpenProviders = { screen = AppScreen.PROVIDERS },
                             onOpenJobs = { screen = AppScreen.JOBS },
@@ -359,6 +475,8 @@ private fun HyperPoolApp() {
                         AppScreen.PROVIDERS -> ProvidersScreen(
                             selectedId = selectedProvider,
                             connections = connections,
+                            accessStates = accessStates,
+                            onOpenSettings = { showSettings() },
                             onSelect = { selectedProvider = it },
                             onConnect = { connectTarget = it },
                         )
@@ -373,7 +491,10 @@ private fun HyperPoolApp() {
                             runStatus = runStatus,
                             runError = runError,
                             runOutput = runOutput,
+                            accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
+                            onOpenSettings = { showSettings() },
                             onOpenProviders = { screen = AppScreen.PROVIDERS },
+                            onOpenTools = { showTools() },
                             onRun = {
                                 val connection = selectedConnection
                                 if (connection == null) {
@@ -389,7 +510,49 @@ private fun HyperPoolApp() {
                                 }
                             },
                         )
-                        AppScreen.JOBS -> JobsScreen(jobs = jobs, onOpenTerminal = { screen = AppScreen.TERMINAL })
+                        AppScreen.JOBS -> JobsScreen(
+                            jobs = jobs,
+                            onOpenSettings = { showSettings() },
+                            onOpenTerminal = { screen = AppScreen.TERMINAL },
+                        )
+                        AppScreen.SETTINGS -> SettingsScreen(
+                            connections = connections,
+                            accessStates = accessStates,
+                            onBack = { screen = settingsReturnScreen },
+                            onOpenTools = { showTools() },
+                            onManageProvider = { connectTarget = it },
+                        )
+                        AppScreen.TOOLS -> ToolsScreen(
+                            providers = providerCatalog,
+                            connections = connections,
+                            accessStates = accessStates,
+                            selectedProviderId = toolProviderId,
+                            selectedToolName = selectedToolName,
+                            arguments = toolArguments,
+                            running = toolRunning,
+                            output = toolOutput,
+                            error = toolError,
+                            onOpenSettings = { showSettings() },
+                            onBack = { screen = toolsReturnScreen },
+                            onProviderSelected = { id ->
+                                toolProviderId = id
+                                selectedToolName = null
+                                toolArguments = "{}"
+                                toolOutput = ""
+                                toolError = null
+                            },
+                            onSelectTool = { tool ->
+                                selectedToolName = tool.name
+                                toolArguments = argumentTemplate(tool)
+                                toolOutput = ""
+                                toolError = null
+                            },
+                            onArgumentsChange = { toolArguments = it; toolError = null },
+                            onInvoke = { connection, provider, tool ->
+                                invokeMcpTool(connection, provider, tool.name, toolArguments)
+                            },
+                            onManageProvider = { connectTarget = it },
+                        )
                     }
                 }
             }
@@ -400,9 +563,12 @@ private fun HyperPoolApp() {
         ConnectDialog(
             provider = target,
             existing = connections[target.id],
+            failureMessage = { error -> accessError(target.id, error) },
             onConnected = { connection ->
                 connections[target.id] = connection
+                accessStates[target.id] = AccessState.UNVERIFIED
                 selectedProvider = target.id
+                toolProviderId = target.id
                 connectTarget = null
             },
             onDismiss = { connectTarget = null },
@@ -413,6 +579,10 @@ private fun HyperPoolApp() {
         ColabRuntimeDialog(
             state = state,
             onDismiss = { runtimeChooser = null },
+            onManageAccess = {
+                runtimeChooser = null
+                connectTarget = providerCatalog.first { it.id == "colab" }
+            },
             onUseRuntime = { runtime ->
                 selectedConnection?.let { startColabRun(it, runtime, null) }
             },
@@ -433,8 +603,10 @@ private fun HyperPoolApp() {
 private fun HomeScreen(
     selected: ProviderInfo,
     selectedConnection: McpConnection?,
-    connectedCount: Int,
+    accessState: AccessState,
+    linkedCount: Int,
     latestJobs: List<JobRun>,
+    onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenJobs: () -> Unit,
@@ -443,10 +615,10 @@ private fun HomeScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        BrandHeader()
+        BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Compute overview", color = PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("$connectedCount connected", color = SecondaryText, fontSize = 12.sp)
+            Text("$linkedCount linked", color = SecondaryText, fontSize = 12.sp)
         }
         AvailabilityCard()
         CardShell {
@@ -455,15 +627,18 @@ private fun HomeScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Eyebrow("CURRENT PROVIDER")
                         Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProviderMark(selected, selected = false, size = 28)
                         Text(selected.name, color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    }
                     StatusPill(
-                        label = if (selectedConnection == null) "Not connected" else "Connected",
-                        positive = selectedConnection != null,
+                    label = if (selectedConnection == null) "Not connected" else accessLabel(accessState),
+                    positive = selectedConnection != null && accessState == AccessState.CONFIRMED,
                     )
                 }
                 Text(
-                    selectedConnection?.let { "${it.tools.size} MCP tools discovered · execution depends on the tools offered." }
+                    selectedConnection?.let { "${it.tools.size} MCP tools listed. Provider access is ${if (accessState == AccessState.CONFIRMED) "confirmed" else "not yet verified"}." }
                         ?: "Connect a provider to inspect its tools and capabilities.",
                     color = SecondaryText,
                     fontSize = 13.sp,
@@ -492,6 +667,8 @@ private fun HomeScreen(
 private fun ProvidersScreen(
     selectedId: String,
     connections: Map<String, McpConnection>,
+    accessStates: Map<String, AccessState>,
+    onOpenSettings: () -> Unit,
     onSelect: (String) -> Unit,
     onConnect: (ProviderInfo) -> Unit,
 ) {
@@ -499,7 +676,7 @@ private fun ProvidersScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BrandHeader()
+        BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Providers", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -512,6 +689,7 @@ private fun ProvidersScreen(
                 provider = provider,
                 selected = selectedId == provider.id,
                 connection = connections[provider.id],
+                accessState = accessStates[provider.id] ?: AccessState.UNVERIFIED,
                 onSelect = { onSelect(provider.id) },
                 onConnect = { onConnect(provider) },
             )
@@ -532,7 +710,10 @@ private fun TerminalScreen(
     runStatus: String?,
     runError: String?,
     runOutput: String,
+    accessState: AccessState,
+    onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenTools: () -> Unit,
     onRun: () -> Unit,
 ) {
     val executionSupported = connection != null && commandTool != null
@@ -540,13 +721,21 @@ private fun TerminalScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BrandHeader()
+        BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.Bottom) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Terminal", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text("Write code and see the real provider output.", color = SecondaryText, fontSize = 13.sp)
             }
-            StatusPill(label = if (executionSupported) "Ready" else "Setup needed", positive = executionSupported)
+            StatusPill(
+                label = when {
+                    connection == null -> "Setup needed"
+                    accessState == AccessState.AUTH_REQUIRED -> "Auth required"
+                    accessState == AccessState.CONFIRMED -> "Ready"
+                    else -> "Access unchecked"
+                },
+                positive = accessState == AccessState.CONFIRMED,
+            )
         }
         CardShell(modifier = Modifier.clickable(role = Role.Button, onClick = onOpenProviders)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -558,8 +747,8 @@ private fun TerminalScreen(
                         when {
                             connection == null -> "Not connected · tap to choose or connect"
                             commandTool == null -> "Connected · no supported execution tool found"
-                            isColabCode -> "MCP connected · Python execution via execute_code"
-                            else -> "MCP connected · tool ${commandTool.name}"
+                            isColabCode -> "Tool found · Python execution via execute_code"
+                            else -> "Tool found · ${commandTool.name}"
                         },
                         color = if (executionSupported) SecondaryText else Warning,
                         fontSize = 12.sp,
@@ -616,7 +805,7 @@ private fun TerminalScreen(
                 Text(
                     when {
                         connection == null -> "Connect an MCP server from Providers to continue."
-                        commandTool == null -> "Connected, but this server does not expose a supported execution tool. Manage it to inspect available tools."
+                        commandTool == null -> "This server has no command runner. Open MCP tools to inspect and call the tools it does provide."
                         command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
                         isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
                         else -> "Submits this text to ${commandTool.name} on ${provider.name}."
@@ -632,18 +821,19 @@ private fun TerminalScreen(
             OutputPanel(status = runStatus, error = runError, output = runOutput, toolName = commandTool?.name)
         }
         if (connection != null && commandTool == null) {
-            InfoPanel("MCP connection succeeded. HyperPool lists the server tools, but it cannot infer an execution contract from an unrelated tool.")
+            ButtonSecondary("Open MCP tool console", onOpenTools, Modifier.fillMaxWidth())
+            InfoPanel("A command line can run only when a provider exposes a command tool. Other MCP tools are available in the tool console.")
         }
     }
 }
 
 @Composable
-private fun JobsScreen(jobs: List<JobRun>, onOpenTerminal: () -> Unit) {
+private fun JobsScreen(jobs: List<JobRun>, onOpenSettings: () -> Unit, onOpenTerminal: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BrandHeader()
+        BrandHeader(onAction = onOpenSettings)
         Text("Jobs", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("Execution attempts from this app session.", color = SecondaryText, fontSize = 13.sp)
         if (jobs.isEmpty()) {
@@ -656,7 +846,268 @@ private fun JobsScreen(jobs: List<JobRun>, onOpenTerminal: () -> Unit) {
 }
 
 @Composable
-private fun BrandHeader() {
+private fun SettingsScreen(
+    connections: Map<String, McpConnection>,
+    accessStates: Map<String, AccessState>,
+    onBack: () -> Unit,
+    onOpenTools: () -> Unit,
+    onManageProvider: (ProviderInfo) -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BrandHeader(onAction = onBack, isBack = true)
+        Text("Settings", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Manage provider access and inspect MCP capabilities.", color = SecondaryText, fontSize = 13.sp)
+
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Eyebrow("PROVIDER CONNECTIONS")
+                providerCatalog.forEach { provider ->
+                    val connection = connections[provider.id]
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProviderMark(provider, selected = false, size = 32)
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(provider.name, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (connection == null) "Not connected" else "${connection.tools.size} tools · ${accessLabel(accessStates[provider.id] ?: AccessState.UNVERIFIED)}",
+                                color = if (connection == null) MutedText else SecondaryText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onManageProvider(provider) },
+                            modifier = Modifier.heightIn(min = 44.dp),
+                            border = BorderStroke(1.dp, Line),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(if (connection == null) "Connect" else "Manage", color = Lime, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        CardShell(border = BorderStroke(1.dp, Color(0xFF4C4229)), color = Color(0xFF17160F)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Google Colab authorization", color = Warning, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Listing Colab tools only confirms that the endpoint responds. Provider calls need a current Google OAuth access token with this scope:",
+                    color = SecondaryText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                Text("https://www.googleapis.com/auth/colaboratory", color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                Text(
+                    "HyperPool currently accepts a bearer token in Manage Google Colab. Tokens are kept in memory for this app session and can expire.",
+                    color = SecondaryText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                ButtonSecondary(
+                    "Colab auth documentation",
+                    { uriHandler.openUri("https://developers.google.com/colab/api/reference/mcp") },
+                    Modifier.fillMaxWidth(),
+                )
+                ButtonSecondary("Manage Google Colab", { onManageProvider(providerCatalog.first { it.id == "colab" }) }, Modifier.fillMaxWidth())
+            }
+        }
+
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("MCP tool console", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Inspect a provider's input schema and call its tools with JSON arguments.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                ButtonPrimary("Open MCP tools", onOpenTools, Modifier.fillMaxWidth())
+            }
+        }
+
+        InfoPanel("Provider connections and tokens are currently session-only. Closing HyperPool clears them.")
+    }
+}
+
+@Composable
+private fun ToolsScreen(
+    providers: List<ProviderInfo>,
+    connections: Map<String, McpConnection>,
+    accessStates: Map<String, AccessState>,
+    selectedProviderId: String,
+    selectedToolName: String?,
+    arguments: String,
+    running: Boolean,
+    output: String,
+    error: String?,
+    onOpenSettings: () -> Unit,
+    onBack: () -> Unit,
+    onProviderSelected: (String) -> Unit,
+    onSelectTool: (McpTool) -> Unit,
+    onArgumentsChange: (String) -> Unit,
+    onInvoke: (McpConnection, ProviderInfo, McpTool) -> Unit,
+    onManageProvider: (ProviderInfo) -> Unit,
+) {
+    val provider = providers.firstOrNull { it.id == selectedProviderId } ?: providers.first()
+    val connection = connections[selectedProviderId]
+    val accessState = accessStates[selectedProviderId] ?: AccessState.UNVERIFIED
+    val selectedTool = connection?.tools?.firstOrNull { it.name == selectedToolName }
+    var search by remember { mutableStateOf("") }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    val connectedProviders = providers.filter { connections[it.id] != null }
+    val matchingTools = connection?.tools.orEmpty().filter {
+        search.isBlank() || it.name.contains(search, ignoreCase = true) || it.description.contains(search, ignoreCase = true)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BrandHeader(onAction = onBack, isBack = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("MCP tools", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Inspect and call tools exposed by a connected provider.", color = SecondaryText, fontSize = 12.sp)
+            }
+            Text("${connection?.tools?.size ?: 0} tools", color = MutedText, fontSize = 11.sp)
+        }
+
+        if (connectedProviders.isEmpty()) {
+            EmptyPanel("No provider connected", "Connect an MCP endpoint to browse and call its tools.", onOpenSettings, "Open settings")
+        } else {
+            Box {
+                OutlinedButton(
+                    onClick = { providerMenuExpanded = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    border = BorderStroke(1.dp, Line),
+                    shape = RoundedCornerShape(11.dp),
+                ) {
+                    ProviderMark(provider, selected = false, size = 28)
+                    Spacer(Modifier.width(8.dp))
+                    Text(provider.name, color = PrimaryText, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                    Text("Change", color = Lime, fontSize = 11.sp)
+                }
+                DropdownMenu(expanded = providerMenuExpanded, onDismissRequest = { providerMenuExpanded = false }) {
+                    connectedProviders.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text("${option.name} · ${connections[option.id]?.tools?.size ?: 0} tools") },
+                            onClick = { providerMenuExpanded = false; onProviderSelected(option.id) },
+                        )
+                    }
+                }
+            }
+
+            if (accessState == AccessState.AUTH_REQUIRED) {
+                CardShell(border = BorderStroke(1.dp, Color(0xFF573532))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Provider authorization is required", color = ErrorColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Tool calls are currently rejected. Update this provider's credentials, then retry.", color = SecondaryText, fontSize = 12.sp)
+                        ButtonSecondary("Manage ${provider.name}", { onManageProvider(provider) }, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search tools") },
+                singleLine = true,
+                colors = inputColors(),
+            )
+
+            selectedTool?.let { tool ->
+                CardShell(border = BorderStroke(1.dp, StrongLine)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tool.name, color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        if (tool.description.isNotBlank()) {
+                            Text(tool.description, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                        }
+                        val required = tool.inputSchema.optJSONArray("required")
+                        val requiredText = if (required == null || required.length() == 0) "No required fields" else
+                            (0 until required.length()).joinToString(", ") { required.optString(it) }
+                        Text("Required: $requiredText", color = MutedText, fontSize = 11.sp)
+                        Text("Input schema", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        SelectionContainer {
+                            Text(
+                                tool.inputSchema.toString(2),
+                                color = MutedText,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = arguments,
+                            onValueChange = onArgumentsChange,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 230.dp),
+                            label = { Text("Arguments (JSON)") },
+                            textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
+                            colors = inputColors(),
+                        )
+                        Text(
+                            "This sends a request to ${provider.name}. Some tools can change account resources or consume quota.",
+                            color = Warning,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                        Button(
+                            onClick = { if (connection != null) onInvoke(connection, provider, tool) },
+                            enabled = connection != null && !running,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink, disabledContainerColor = Raised, disabledContentColor = MutedText),
+                        ) {
+                            if (running) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Ink, strokeWidth = 2.dp)
+                            else Text("Call tool", fontWeight = FontWeight.Bold)
+                        }
+                        if (error != null || output.isNotBlank()) {
+                            Text(if (error != null) "Call failed" else "Tool response", color = if (error != null) ErrorColor else Success, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            SelectionContainer {
+                                Text(
+                                    error ?: output,
+                                    color = PrimaryText,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp).verticalScroll(rememberScrollState()),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Eyebrow("AVAILABLE TOOLS")
+                Spacer(Modifier.weight(1f))
+                Text("${matchingTools.size} shown", color = MutedText, fontSize = 10.sp)
+            }
+            if (matchingTools.isEmpty()) {
+                InfoPanel(if (connection == null) "Connect this provider to load its tools." else "No tools match this search.")
+            } else {
+                matchingTools.take(24).forEach { tool ->
+                    CardShell(
+                        modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onSelectTool(tool) },
+                        color = if (tool.name == selectedToolName) Color(0xFF141D14) else Panel,
+                        border = BorderStroke(1.dp, if (tool.name == selectedToolName) StrongLine else Line),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(tool.name, color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            if (tool.description.isNotBlank()) {
+                                Text(tool.description, color = SecondaryText, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                if (matchingTools.size > 24) InfoPanel("Showing the first 24 matches. Search by tool name or description to narrow the list.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandHeader(onAction: () -> Unit, isBack: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
         Box(
             modifier = Modifier.size(34.dp).background(Lime, RoundedCornerShape(10.dp)),
@@ -669,8 +1120,8 @@ private fun BrandHeader() {
             Text("HyperPool", color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("Compute control", color = MutedText, fontSize = 11.sp)
         }
-        Box(Modifier.background(Raised, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Text("BETA", color = Lime, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+        IconButton(onClick = onAction, modifier = Modifier.size(48.dp)) {
+            Icon(if (isBack) Icons.Outlined.ArrowBack else Icons.Outlined.Settings, contentDescription = if (isBack) "Back" else "Settings", tint = SecondaryText)
         }
     }
 }
@@ -701,6 +1152,7 @@ private fun ProviderCard(
     provider: ProviderInfo,
     selected: Boolean,
     connection: McpConnection?,
+    accessState: AccessState,
     onSelect: () -> Unit,
     onConnect: () -> Unit,
 ) {
@@ -730,7 +1182,7 @@ private fun ProviderCard(
                 Spacer(Modifier.width(6.dp))
                 OutlinedButton(
                     onClick = onConnect,
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, Line),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -743,8 +1195,13 @@ private fun ProviderCard(
                 StatusDot(connected = connection != null)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (connection == null) "Not connected" else "MCP connected · ${connection.tools.size} tools",
-                    color = if (connection == null) MutedText else Success,
+                    if (connection == null) "Not connected" else "${connection.tools.size} tools listed · ${accessLabel(accessState)}",
+                    color = when {
+                        connection == null -> MutedText
+                        accessState == AccessState.CONFIRMED -> Success
+                        accessState == AccessState.AUTH_REQUIRED -> ErrorColor
+                        else -> Warning
+                    },
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
@@ -762,8 +1219,27 @@ private fun ProviderMark(provider: ProviderInfo, selected: Boolean, size: Int) {
         modifier = Modifier.size(size.dp).background(Raised, RoundedCornerShape(11.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(provider.mark, color = if (selected) Lime else PrimaryText, fontSize = if (provider.mark.length > 1) 12.sp else 16.sp, fontWeight = FontWeight.Bold)
+        if (provider.logoRes != null) {
+            Image(
+                painter = painterResource(provider.logoRes),
+                contentDescription = null,
+                modifier = Modifier.size((size * 0.62f).dp),
+            )
+        } else {
+            Icon(
+                Icons.Outlined.Computer,
+                contentDescription = null,
+                tint = if (selected) Lime else PrimaryText,
+                modifier = Modifier.size((size * 0.55f).dp),
+            )
+        }
     }
+}
+
+private fun accessLabel(state: AccessState): String = when (state) {
+    AccessState.UNVERIFIED -> "access unverified"
+    AccessState.CONFIRMED -> "tool access confirmed"
+    AccessState.AUTH_REQUIRED -> "authorization needed"
 }
 
 @Composable
@@ -810,7 +1286,7 @@ private fun Eyebrow(text: String) {
 private fun ButtonPrimary(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(46.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(11.dp),
         colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink),
     ) { Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
@@ -820,7 +1296,7 @@ private fun ButtonPrimary(label: String, onClick: () -> Unit, modifier: Modifier
 private fun ButtonSecondary(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(11.dp),
         border = BorderStroke(1.dp, Line),
     ) { Text(label, color = Lime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
@@ -908,6 +1384,7 @@ private fun InfoPanel(text: String) {
 private fun ConnectDialog(
     provider: ProviderInfo,
     existing: McpConnection?,
+    failureMessage: (Throwable) -> String,
     onConnected: (McpConnection) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -925,7 +1402,13 @@ private fun ConnectDialog(
         title = { Text(if (existing == null) "Connect ${provider.name}" else "Manage ${provider.name}", color = PrimaryText, fontSize = 19.sp) },
         text = {
             Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                Text("Connect an MCP server and inspect the tools it exposes.", color = SecondaryText, fontSize = 13.sp)
+                Text(
+                    if (provider.id == "colab") "Connect to Colab and inspect its tools. Listing tools does not confirm that runtime calls are authorized."
+                    else "Connect an MCP server and inspect the tools it exposes.",
+                    color = SecondaryText,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = endpoint,
@@ -940,13 +1423,19 @@ private fun ConnectDialog(
                     value = token,
                     onValueChange = { token = it; failure = null },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Bearer token (optional)") },
+                    label = { Text(if (provider.id == "colab") "Google OAuth access token" else "Bearer token (optional)") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = inputColors(),
                 )
                 Spacer(Modifier.height(9.dp))
-                Text("Only connect to a server you trust. The token stays in memory and is not saved to disk.", color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
+                Text(
+                    if (provider.id == "colab") "Colab calls need a current OAuth token with https://www.googleapis.com/auth/colaboratory. HyperPool does not yet launch Google sign-in. The token stays in memory for this session."
+                    else "Only connect to a server you trust. The token stays in memory and is not saved to disk.",
+                    color = MutedText,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
                 existing?.let { connection ->
                     Spacer(Modifier.height(10.dp))
                     Text("Connected · ${connection.serverName}", color = Success, fontSize = 12.sp)
@@ -976,7 +1465,7 @@ private fun ConnectDialog(
                         try {
                             onConnected(withContext(Dispatchers.IO) { McpClient.connect(endpoint, token) })
                         } catch (error: Exception) {
-                            failure = error.message ?: "Could not connect to this MCP server."
+                            failure = failureMessage(error)
                             connecting = false
                         }
                     }
@@ -992,6 +1481,7 @@ private fun ConnectDialog(
 private fun ColabRuntimeDialog(
     state: RuntimeChooserState,
     onDismiss: () -> Unit,
+    onManageAccess: () -> Unit,
     onUseRuntime: (RuntimeEntry) -> Unit,
     onLoadSpecs: () -> Unit,
     onCreateAndRun: (RuntimeSpecChoice) -> Unit,
@@ -1065,7 +1555,14 @@ private fun ColabRuntimeDialog(
                 state.specs == null && !state.loading -> OutlinedButton(onClick = onLoadSpecs) { Text("Check runtime types", color = Lime) }
             }
         },
-        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel", color = SecondaryText) } },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (state.error != null) {
+                    OutlinedButton(onClick = onManageAccess) { Text("Manage access", color = Lime, fontSize = 11.sp) }
+                }
+                OutlinedButton(onClick = onDismiss) { Text("Cancel", color = SecondaryText) }
+            }
+        },
     )
 }
 
@@ -1089,6 +1586,25 @@ private fun requireTool(connection: McpConnection, name: String) {
     if (connection.tools.none { it.name.equals(name, ignoreCase = true) }) {
         throw IllegalStateException("This Colab MCP connection does not expose the $name tool.")
     }
+}
+
+private fun argumentTemplate(tool: McpTool): String {
+    val properties = tool.inputSchema.optJSONObject("properties") ?: return "{}"
+    val required = tool.inputSchema.optJSONArray("required") ?: return "{}"
+    val template = JSONObject()
+    for (index in 0 until required.length()) {
+        val name = required.optString(index)
+        val property = properties.optJSONObject(name) ?: continue
+        val value: Any = when (property.optString("type")) {
+            "integer", "number" -> 0
+            "boolean" -> false
+            "array" -> JSONArray()
+            "object" -> JSONObject()
+            else -> ""
+        }
+        template.put(name, value)
+    }
+    return template.toString(2)
 }
 
 private fun loadRuntimeSpecs(connection: McpConnection): List<RuntimeSpecChoice> {
