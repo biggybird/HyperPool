@@ -44,9 +44,9 @@ internal object McpClient {
         val discovery = modernProbe.response?.optJSONObject("result")
         val versions = discovery?.optJSONArray("supportedVersions")
         if (modernProbe.status in 200..299 && discovery != null && versions != null) {
-            val serverVersion = (0 until versions.length()).mapNotNull { versions.optString(it, null) }
-                .firstOrNull { it == MODERN_VERSION }
-                ?: throw IllegalStateException("This server supports MCP ${versions.joinToString()}, which HyperPool does not support yet.")
+            val supportedVersions = (0 until versions.length()).mapNotNull { versions.optString(it, null) }
+            val serverVersion = supportedVersions.firstOrNull { it == MODERN_VERSION }
+                ?: throw IllegalStateException("This server supports MCP ${supportedVersions.joinToString()}, which HyperPool does not support yet.")
             val serverInfo = discovery.optJSONObject("_meta")
                 ?.optJSONObject("io.modelcontextprotocol/serverInfo")
             val serverName = serverInfo?.optString("name")?.takeIf { it.isNotBlank() } ?: "MCP server"
