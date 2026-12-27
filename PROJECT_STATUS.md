@@ -65,6 +65,12 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 12. Validate the UI on small screens, large text settings, and common failure states; refine accessibility labels and long tool-schema layouts.
 13. Add automated coverage for MCP protocol negotiation, auth errors, tool schemas, runtime selection, and job-state transitions before promising reliable execution.
 
+### Long-term goal: Community compute sharing
+
+- Let people opt in to offer spare CPU/GPU compute to other HyperPool users. A separate worker would run on a supported PC or server; the Android app would help hosts configure their limits and let requesters submit and follow jobs.
+- Build on explicit pairing, host-defined resource and runtime limits, isolated job execution, and a durable job/result lifecycle. Begin with trusted or invited sharing; consider a public pool only after access control, worker security, and abuse handling are designed.
+- This is a future product direction, not an implemented capability. The current “user-owned worker” catalog entry does not contribute compute to a shared pool.
+
 ## Product boundaries
 
 - HyperPool is a mobile control interface, not a source of free GPU capacity itself.

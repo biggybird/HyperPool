@@ -52,6 +52,7 @@ See [`schemas/job_spec.schema.json`](schemas/job_spec.schema.json) and [`example
 3. Add one provider adapter with documented, supported submission and output retrieval.
 4. Add chunk-aware retries for a concrete workload.
 5. Expand provider support and persist a clear job lifecycle without claiming provider capabilities the integration cannot verify.
+6. **Long-term:** Build opt-in community compute sharing. A separate worker on a supported PC or server would let hosts offer capped resources while HyperPool users submit and track jobs. Start with trusted pairing and isolated execution; consider a public pool after access controls and abuse handling are in place.
 
 ## Contributing
 
