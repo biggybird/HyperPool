@@ -5,8 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,10 +48,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Schedule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,15 +131,17 @@ private fun HyperPoolApp() {
                 SectionHeading("Choose a provider", "${providerCatalog.size} options")
                 Spacer(Modifier.height(12.dp))
 
-                providerCatalog.forEach { provider ->
-                    ProviderCard(
-                        provider = provider,
-                        selected = selectedProvider == provider.id,
-                        connection = connections[provider.id],
-                        onSelect = { selectedProvider = provider.id },
-                        onConnect = { connectTarget = provider },
-                    )
-                    Spacer(Modifier.height(10.dp))
+                Column(modifier = Modifier.selectableGroup()) {
+                    providerCatalog.forEach { provider ->
+                        ProviderCard(
+                            provider = provider,
+                            selected = selectedProvider == provider.id,
+                            connection = connections[provider.id],
+                            onSelect = { selectedProvider = provider.id },
+                            onConnect = { connectTarget = provider },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                 }
 
                 Spacer(Modifier.height(18.dp))
@@ -225,7 +232,7 @@ private fun AvailabilityNotice() {
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Text("◷", color = Warm, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Icon(Icons.Outlined.Schedule, contentDescription = null, tint = Warm, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("Free compute is best-effort", color = Color(0xFFFFE3A9), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -259,7 +266,11 @@ private fun ProviderCard(
 ) {
     val borderColor = if (selected) Lime.copy(alpha = 0.75f) else Line
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
+        modifier = Modifier.fillMaxWidth().selectable(
+            selected = selected,
+            role = Role.RadioButton,
+            onClick = onSelect,
+        ),
         colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF20281B) else Panel),
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
@@ -293,7 +304,12 @@ private fun ProviderCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text("GPU availability: unknown", color = Muted, fontSize = 11.sp, maxLines = 1)
+                Text(
+                    if (provider.gpu) "GPU availability: unknown" else "GPU: not offered",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
             }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(
@@ -301,7 +317,7 @@ private fun ProviderCard(
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, Line),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(40.dp),
+                modifier = Modifier.height(48.dp),
             ) {
                 Text(if (connection == null) "Connect" else "Manage", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -363,7 +379,7 @@ private fun FooterNote(connected: Boolean) {
         modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("ⓘ", color = Lime, fontSize = 16.sp)
+        Icon(Icons.Outlined.Info, contentDescription = null, tint = Lime, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Text(
             if (connected) {
@@ -449,8 +465,12 @@ private fun ConnectInfoDialog(
         },
         confirmButton = {
             Button(
-                enabled = endpoint.isNotBlank() && !connecting,
+                enabled = !connecting,
                 onClick = {
+                    if (endpoint.isBlank()) {
+                        failure = "Enter an HTTPS MCP server URL."
+                        return@Button
+                    }
                     connecting = true
                     failure = null
                     scope.launch {
