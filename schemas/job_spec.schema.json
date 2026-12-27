@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyperpool.dev/schemas/job_spec.schema.json",
+  "title": "HyperPool Job Specification",
+  "type": "object",
+  "required": ["job_id", "project_name", "requirements", "execution"],
+  "properties": {
+    "job_id": { "type": "string", "minLength": 1 },
+    "project_name": { "type": "string", "minLength": 1 },
+    "preset": { "type": "string" },
+    "requirements": {
+      "type": "object",
+      "properties": {
+        "min_vram_gb": { "type": "number", "minimum": 0 },
+        "gpu_preferred": { "type": "boolean" },
+        "allow_split": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "storage": { "type": "object" },
+    "execution": {
+      "type": "object",
+      "required": ["command"],
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "sanity_check": { "type": "string" },
+        "total_chunks": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "priority": { "type": "array", "items": { "type": "string" } },
+        "auto_failover": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

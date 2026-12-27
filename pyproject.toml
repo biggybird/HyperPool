@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hyperpool-cli"
+version = "0.1.0"
+description = "A best-effort control plane for portable cloud jobs"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "HyperPool contributors" }]
+dependencies = []
+
+[project.scripts]
+hp = "hyperpool.cli:main"
+
+[tool.setuptools]
+packages = ["hyperpool"]

@@ -1,0 +1,15 @@
+{
+  "job_id": "hello-001",
+  "project_name": "hello-hyperpool",
+  "requirements": {
+    "gpu_preferred": false,
+    "min_vram_gb": 0
+  },
+  "execution": {
+    "command": "python run.py",
+    "total_chunks": 1
+  },
+  "routing": {
+    "priority": ["byo", "kaggle", "github-actions"]
+  }
+}
