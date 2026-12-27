@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -95,7 +96,20 @@ private fun HyperPoolApp() {
     val selectedName = providerCatalog.first { it.id == selectedProvider }.name
     val selectedConnection = connections[selectedProvider]
 
-    MaterialTheme {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Lime,
+            onPrimary = Ink,
+            secondary = Lime,
+            background = Ink,
+            onBackground = Color.White,
+            surface = Panel,
+            onSurface = Color.White,
+            surfaceVariant = PanelRaised,
+            onSurfaceVariant = Muted,
+            outline = Line,
+        ),
+    ) {
         Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
             Column(
                 modifier = Modifier
@@ -264,10 +278,6 @@ private fun ProviderCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(provider.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (selected) {
-                        Spacer(Modifier.width(8.dp))
-                        Text("SELECTED", color = Lime, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(provider.note, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -400,6 +410,7 @@ private fun ConnectInfoDialog(
                     label = { Text("MCP server URL") },
                     placeholder = { Text("https://server.example/mcp") },
                     singleLine = true,
+                    colors = connectionFieldColors(),
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -409,6 +420,7 @@ private fun ConnectInfoDialog(
                     label = { Text("Bearer token (optional)") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    colors = connectionFieldColors(),
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -451,8 +463,28 @@ private fun ConnectInfoDialog(
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Lime,
+                    contentColor = Ink,
+                    disabledContainerColor = Lime.copy(alpha = 0.25f),
+                    disabledContentColor = Color(0xFFB6C99A),
+                ),
             ) { Text(if (connecting) "Connecting…" else "Connect", fontWeight = FontWeight.Bold) }
         },
     )
 }
+
+@Composable
+private fun connectionFieldColors() = TextFieldDefaults.colors(
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    focusedContainerColor = Ink,
+    unfocusedContainerColor = Ink,
+    focusedIndicatorColor = Lime,
+    unfocusedIndicatorColor = Line,
+    focusedLabelColor = Lime,
+    unfocusedLabelColor = Muted,
+    focusedPlaceholderColor = Muted,
+    unfocusedPlaceholderColor = Muted,
+    cursorColor = Lime,
+)
