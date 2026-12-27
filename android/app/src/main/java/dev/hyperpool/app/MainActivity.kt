@@ -1,6 +1,9 @@
 package dev.hyperpool.app
 
 import android.os.Bundle
+import android.os.Build
+import android.content.Context
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,9 +62,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -72,8 +78,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -82,6 +90,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,20 +100,83 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-private val Ink = Color(0xFF080B08)
-private val Panel = Color(0xFF111712)
-private val Raised = Color(0xFF171F18)
-private val Input = Color(0xFF090D0A)
-private val Line = Color(0xFF29342B)
-private val StrongLine = Color(0xFF43533E)
-private val Lime = Color(0xFFB7F36B)
-private val LimeStrong = Color(0xFF9FEA38)
-private val PrimaryText = Color(0xFFF2F5EF)
-private val SecondaryText = Color(0xFFA6B0A4)
-private val MutedText = Color(0xFF778276)
-private val Success = Color(0xFF7DDA8B)
-private val Warning = Color(0xFFE8BD69)
-private val ErrorColor = Color(0xFFF07878)
+private data class HyperPalette(
+    val background: Color,
+    val surface: Color,
+    val raised: Color,
+    val input: Color,
+    val line: Color,
+    val strongLine: Color,
+    val accent: Color,
+    val strongAccent: Color,
+    val onAccent: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val mutedText: Color,
+    val success: Color,
+    val warning: Color,
+    val error: Color,
+    val warningSurface: Color,
+    val warningBorder: Color,
+    val errorSurface: Color,
+    val errorBorder: Color,
+    val selectedSurface: Color,
+)
+
+private val DarkPalette = HyperPalette(
+    background = Color(0xFF080B08), surface = Color(0xFF111712), raised = Color(0xFF171F18),
+    input = Color(0xFF090D0A), line = Color(0xFF596A5A), strongLine = Color(0xFF71846D),
+    accent = Color(0xFFB7F36B), strongAccent = Color(0xFF9FEA38), onAccent = Color(0xFF080B08),
+    primaryText = Color(0xFFF2F5EF), secondaryText = Color(0xFFA6B0A4), mutedText = Color(0xFF778276),
+    success = Color(0xFF7DDA8B), warning = Color(0xFFE8BD69), error = Color(0xFFF07878),
+    warningSurface = Color(0xFF17160F), warningBorder = Color(0xFF4C4229),
+    errorSurface = Color(0xFF1C1313), errorBorder = Color(0xFF573532), selectedSurface = Color(0xFF141D14),
+)
+
+private val LightPalette = HyperPalette(
+    background = Color(0xFFF4F6F1), surface = Color(0xFFFFFFFF), raised = Color(0xFFE8EDE6),
+    input = Color(0xFFFFFFFF), line = Color(0xFF71846D), strongLine = Color(0xFF526A4B),
+    accent = Color(0xFF315900), strongAccent = Color(0xFF315900), onAccent = Color(0xFFFFFFFF),
+    primaryText = Color(0xFF152016), secondaryText = Color(0xFF3E4A3F), mutedText = Color(0xFF586458),
+    success = Color(0xFF17612D), warning = Color(0xFF784900), error = Color(0xFFAA2528),
+    warningSurface = Color(0xFFFFF5DF), warningBorder = Color(0xFFD6B66D),
+    errorSurface = Color(0xFFFFEEEE), errorBorder = Color(0xFFD58B8B), selectedSurface = Color(0xFFEAF2E3),
+)
+
+private var activePalette by mutableStateOf(DarkPalette)
+private val Ink get() = activePalette.background
+private val Panel get() = activePalette.surface
+private val Raised get() = activePalette.raised
+private val Input get() = activePalette.input
+private val Line get() = activePalette.line
+private val StrongLine get() = activePalette.strongLine
+private val Lime get() = activePalette.accent
+private val LimeStrong get() = activePalette.strongAccent
+private val OnAccent get() = activePalette.onAccent
+private val PrimaryText get() = activePalette.primaryText
+private val SecondaryText get() = activePalette.secondaryText
+private val MutedText get() = activePalette.mutedText
+private val Success get() = activePalette.success
+private val Warning get() = activePalette.warning
+private val ErrorColor get() = activePalette.error
+
+private enum class ThemeMode(val title: String) { SYSTEM("System default"), LIGHT("Light"), DARK("Dark") }
+private enum class AccentMode(val title: String) { LIME("Lime"), BLUE("Blue"), VIOLET("Violet") }
+
+private fun makePalette(mode: ThemeMode, accent: AccentMode, systemDark: Boolean): HyperPalette {
+    val dark = when (mode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val base = if (dark) DarkPalette else LightPalette
+    val colors = when (accent) {
+        AccentMode.LIME -> if (dark) Color(0xFFB7F36B) to Color(0xFF9FEA38) else Color(0xFF315900) to Color(0xFF315900)
+        AccentMode.BLUE -> if (dark) Color(0xFF83D2FF) to Color(0xFF55B7F0) else Color(0xFF075F89) to Color(0xFF075F89)
+        AccentMode.VIOLET -> if (dark) Color(0xFFD1B6FF) to Color(0xFFB88CFF) else Color(0xFF5930A4) to Color(0xFF5930A4)
+    }
+    return base.copy(accent = colors.first, strongAccent = colors.second)
+}
 private val DefaultTypography = Typography()
 private val HyperPoolTypography = Typography(
     displayLarge = DefaultTypography.displayLarge.copy(fontFamily = FontFamily.SansSerif),
@@ -129,11 +202,31 @@ private data class ProviderInfo(
     val logoRes: Int?,
     val note: String,
     val gpu: Boolean,
+    val auth: ProviderAuthPresentation = ProviderAuthPresentation(),
+)
+
+private data class ProviderAuthPresentation(
+    val tokenLabel: String = "Bearer token (optional)",
+    val connectIntro: String = "Connect an MCP server and inspect the tools it exposes.",
+    val explanation: String = "Only connect to a server you trust. HyperPool sends the token only to this MCP endpoint.",
+    val docsLabel: String? = null,
+    val docsUrl: String? = null,
+    val defaultEndpoint: String = "",
 )
 
 private val providerCatalog = listOf(
     ProviderInfo("kaggle", "Kaggle", R.drawable.provider_kaggle, "Notebook · GPU access varies", true),
-    ProviderInfo("colab", "Google Colab", R.drawable.provider_colab, "Notebook · CPU, GPU, or TPU", true),
+    ProviderInfo(
+        "colab", "Google Colab", R.drawable.provider_colab, "Notebook · CPU, GPU, or TPU", true,
+        ProviderAuthPresentation(
+            tokenLabel = "Google OAuth access token",
+            connectIntro = "Connect to Colab and inspect its tools. Listing tools does not confirm that runtime calls are authorized.",
+            explanation = "Colab calls need a current OAuth token with https://www.googleapis.com/auth/colaboratory. HyperPool does not yet launch Google sign-in.",
+            docsLabel = "Colab authorization guide",
+            docsUrl = "https://developers.google.com/colab/api/reference/mcp",
+            defaultEndpoint = "https://colaboratory.googleapis.com/mcp",
+        ),
+    ),
     ProviderInfo("huggingface", "Hugging Face", R.drawable.provider_huggingface, "Spaces · hardware varies", true),
     ProviderInfo("lightning", "Lightning AI", R.drawable.provider_lightning, "Free tier and credits vary", true),
     ProviderInfo("github", "GitHub Actions", R.drawable.provider_github_actions, "Hosted CPU workflows", false),
@@ -162,8 +255,8 @@ private fun providerConnectionState(
     access: AccessState,
     executionSupported: Boolean,
 ): ProviderConnectionState = when {
-    connection == null -> ProviderConnectionState.Disconnected
     access == AccessState.AUTH_REQUIRED -> ProviderConnectionState.AuthorizationRequired
+    connection == null -> ProviderConnectionState.Disconnected
     access == AccessState.CONFIRMED && executionSupported -> ProviderConnectionState.Ready
     access == AccessState.CONFIRMED -> ProviderConnectionState.AccessConfirmed
     executionSupported -> ProviderConnectionState.AccessUnverified
@@ -201,7 +294,7 @@ private data class RuntimeChooserState(
     val error: String? = null,
 )
 
-private data class JobRun(
+internal data class JobRun(
     val provider: String,
     val command: String,
     val state: String,
@@ -225,6 +318,39 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun HyperPoolApp(resumeVersion: Int) {
+    val activityContext = LocalContext.current
+    val context = activityContext.applicationContext
+    val preferences = remember { context.getSharedPreferences("hyperpool_preferences", Context.MODE_PRIVATE) }
+    val credentialVault = remember { ConnectionVault(context) }
+    val jobHistoryStore = remember { JobHistoryStore(context) }
+    var themeMode by remember {
+        mutableStateOf(runCatching { ThemeMode.valueOf(preferences.getString("theme", "SYSTEM").orEmpty()) }.getOrDefault(ThemeMode.SYSTEM))
+    }
+    var accentMode by remember {
+        mutableStateOf(runCatching { AccentMode.valueOf(preferences.getString("accent", "LIME").orEmpty()) }.getOrDefault(AccentMode.LIME))
+    }
+    var rememberConnections by remember { mutableStateOf(preferences.getBoolean("remember_connections", false)) }
+    var saveJobHistory by remember { mutableStateOf(preferences.getBoolean("save_job_history", false)) }
+    var settingsBusy by remember { mutableStateOf(false) }
+    var settingsBusyMessage by remember { mutableStateOf<String?>(null) }
+    var settingsMessage by remember { mutableStateOf<String?>(null) }
+    val systemDark = isSystemInDarkTheme()
+    val useDarkPalette = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val appPalette = makePalette(themeMode, accentMode, systemDark)
+    SideEffect {
+        if (activePalette != appPalette) activePalette = appPalette
+        (activityContext as? ComponentActivity)?.window?.let { window ->
+            window.statusBarColor = appPalette.background.toArgb()
+            window.navigationBarColor = appPalette.background.toArgb()
+            window.decorView.systemUiVisibility = if (useDarkPalette) 0 else {
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+        }
+    }
     var selectedProvider by remember { mutableStateOf("colab") }
     var screen by remember { mutableStateOf(AppScreen.HOME) }
     var settingsReturnScreen by remember { mutableStateOf(AppScreen.HOME) }
@@ -244,10 +370,15 @@ private fun HyperPoolApp(resumeVersion: Int) {
     var toolError by remember { mutableStateOf<String?>(null) }
     var retryAfterColabAuth by remember { mutableStateOf(false) }
     val connections = remember { mutableStateMapOf<String, McpConnection>() }
+    val savedConnectionDrafts = remember { mutableStateMapOf<String, StoredConnection>() }
     val accessStates = remember { mutableStateMapOf<String, AccessState>() }
     val colabSessions = remember { mutableStateMapOf<String, String>() }
     val pendingRuntimeRequestIds = remember { mutableStateMapOf<String, String>() }
-    val jobs = remember { mutableStateListOf<JobRun>() }
+    val jobs = remember {
+        mutableStateListOf<JobRun>().also { list ->
+            if (saveJobHistory) list.addAll(runCatching { jobHistoryStore.loadRecent() }.getOrDefault(emptyList()))
+        }
+    }
     val scope = rememberCoroutineScope()
     val selectedProviderInfo = providerCatalog.first { it.id == selectedProvider }
     val selectedConnection = connections[selectedProvider]
@@ -318,13 +449,97 @@ private fun HyperPoolApp(resumeVersion: Int) {
         connections["colab"]?.let(::validateColabAccess)
     }
 
+    LaunchedEffect(Unit) {
+        if (!rememberConnections) return@LaunchedEffect
+        settingsBusy = true
+        settingsBusyMessage = "Restoring saved provider connections…"
+        settingsMessage = null
+        try {
+            val storedConnections = withContext(Dispatchers.IO) { credentialVault.read() }
+            storedConnections.forEach { stored ->
+                val provider = providerCatalog.firstOrNull { it.id == stored.providerId } ?: return@forEach
+                savedConnectionDrafts[provider.id] = stored
+                try {
+                    val connection = withContext(Dispatchers.IO) {
+                        McpClient.connect(stored.endpoint, stored.accessToken)
+                    }
+                    connections[provider.id] = connection
+                    savedConnectionDrafts.remove(provider.id)
+                    accessStates[provider.id] = if (provider.id == "colab" && stored.accessToken.isBlank()) {
+                        AccessState.AUTH_REQUIRED
+                    } else {
+                        AccessState.UNVERIFIED
+                    }
+                    if (provider.id == "colab" && stored.accessToken.isNotBlank()) validateColabAccess(connection)
+                } catch (error: Exception) {
+                    accessError(provider.id, error)
+                    settingsMessage = "Could not restore ${provider.name}: ${error.message ?: "connection failed"}"
+                }
+            }
+        } catch (error: Exception) {
+            settingsMessage = error.message ?: "Could not read saved provider credentials. Turn off connection storage to remove them."
+        } finally {
+            settingsBusy = false
+            settingsBusyMessage = null
+        }
+    }
+
     BackHandler(enabled = screen == AppScreen.SETTINGS || screen == AppScreen.TOOLS) {
         screen = if (screen == AppScreen.TOOLS) toolsReturnScreen else settingsReturnScreen
     }
 
     fun addJob(provider: String, text: String, status: String, output: String, failed: Boolean) {
-        jobs.add(0, JobRun(provider, text, status, output, failed))
-        while (jobs.size > 20) jobs.removeAt(jobs.lastIndex)
+        val job = JobRun(provider, text, status, output, failed)
+        jobs.add(0, job)
+        while (jobs.size > 100) jobs.removeAt(jobs.lastIndex)
+        if (saveJobHistory) scope.launch(Dispatchers.IO) { runCatching { jobHistoryStore.append(job) } }
+    }
+
+    fun setRememberConnections(enabled: Boolean) {
+        if (settingsBusy) return
+        settingsBusy = true
+        settingsBusyMessage = "Updating encrypted connection storage…"
+        settingsMessage = null
+        val connectionSnapshot = connections.toMap()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (enabled) credentialVault.write(connectionSnapshot) else credentialVault.clear()
+                }
+                preferences.edit().putBoolean("remember_connections", enabled).apply()
+                rememberConnections = enabled
+                if (!enabled) savedConnectionDrafts.clear()
+                settingsMessage = if (enabled) "Provider credentials are encrypted with Android Keystore." else "Saved provider credentials were removed from this device."
+            } catch (error: Exception) {
+                settingsMessage = error.message ?: "Could not update connection storage."
+            } finally {
+                settingsBusy = false
+                settingsBusyMessage = null
+            }
+        }
+    }
+
+    fun setSaveJobHistory(enabled: Boolean) {
+        if (settingsBusy) return
+        settingsBusy = true
+        settingsBusyMessage = "Updating local job history…"
+        settingsMessage = null
+        val jobSnapshot = jobs.toList()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (enabled) jobHistoryStore.saveRecent(jobSnapshot) else jobHistoryStore.clear()
+                }
+                preferences.edit().putBoolean("save_job_history", enabled).apply()
+                saveJobHistory = enabled
+                settingsMessage = if (enabled) "Job history is saved only on this device." else "Saved job history was removed from this device."
+            } catch (error: Exception) {
+                settingsMessage = error.message ?: "Could not update job history storage."
+            } finally {
+                settingsBusy = false
+                settingsBusyMessage = null
+            }
+        }
     }
 
     fun startShellRun(connection: McpConnection) {
@@ -484,20 +699,34 @@ private fun HyperPoolApp(resumeVersion: Int) {
         }
     }
 
+    val scheme = if (useDarkPalette) darkColorScheme(
+        primary = appPalette.strongAccent,
+        onPrimary = appPalette.onAccent,
+        secondary = appPalette.accent,
+        background = appPalette.background,
+        onBackground = appPalette.primaryText,
+        surface = appPalette.surface,
+        onSurface = appPalette.primaryText,
+        surfaceVariant = appPalette.raised,
+        onSurfaceVariant = appPalette.secondaryText,
+        outline = appPalette.line,
+        error = appPalette.error,
+    ) else lightColorScheme(
+        primary = appPalette.strongAccent,
+        onPrimary = appPalette.onAccent,
+        secondary = appPalette.accent,
+        background = appPalette.background,
+        onBackground = appPalette.primaryText,
+        surface = appPalette.surface,
+        onSurface = appPalette.primaryText,
+        surfaceVariant = appPalette.raised,
+        onSurfaceVariant = appPalette.secondaryText,
+        outline = appPalette.line,
+        error = appPalette.error,
+    )
+
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = LimeStrong,
-            onPrimary = Ink,
-            secondary = Lime,
-            background = Ink,
-            onBackground = PrimaryText,
-            surface = Panel,
-            onSurface = PrimaryText,
-            surfaceVariant = Raised,
-            onSurfaceVariant = SecondaryText,
-            outline = Line,
-            error = ErrorColor,
-        ),
+        colorScheme = scheme,
         typography = HyperPoolTypography,
     ) {
         CompositionLocalProvider(
@@ -546,8 +775,6 @@ private fun HyperPoolApp(resumeVersion: Int) {
                             latestJobs = jobs.take(2),
                             onOpenSettings = { showSettings() },
                             onOpenTerminal = { screen = AppScreen.TERMINAL },
-                            onOpenProviders = { screen = AppScreen.PROVIDERS },
-                            onOpenJobs = { screen = AppScreen.JOBS },
                         )
                         AppScreen.PROVIDERS -> ProvidersScreen(
                             selectedId = selectedProvider,
@@ -587,12 +814,12 @@ private fun HyperPoolApp(resumeVersion: Int) {
                                 if (connection == null) {
                                     runError = "Connect an MCP server from Providers to continue."
                                     runStatus = "Not submitted"
+                                } else if (accessStates[selectedProvider] == AccessState.AUTH_REQUIRED || (isColabCode && connection.accessToken.isBlank())) {
+                                    retryAfterColabAuth = isColabCode
+                                    connectTarget = selectedProviderInfo
                                 } else if (command.isBlank()) {
                                     runError = if (isColabCode) "Enter Python code first." else "Enter a command first."
                                     runStatus = "Not submitted"
-                                } else if (isColabCode && (accessStates[selectedProvider] == AccessState.AUTH_REQUIRED || connection.accessToken.isBlank())) {
-                                    retryAfterColabAuth = true
-                                    connectTarget = selectedProviderInfo
                                 } else if (isColabCode) {
                                     openRuntimeChooser(connection)
                                 } else {
@@ -602,15 +829,30 @@ private fun HyperPoolApp(resumeVersion: Int) {
                         )
                         AppScreen.JOBS -> JobsScreen(
                             jobs = jobs,
+                            historySaved = saveJobHistory,
                             onOpenSettings = { showSettings() },
                             onOpenTerminal = { screen = AppScreen.TERMINAL },
                         )
                         AppScreen.SETTINGS -> SettingsScreen(
-                            connections = connections,
-                            accessStates = accessStates,
+                            themeMode = themeMode,
+                            accentMode = accentMode,
+                            rememberConnections = rememberConnections,
+                            saveJobHistory = saveJobHistory,
+                            busy = settingsBusy,
+                            busyMessage = settingsBusyMessage,
+                            message = settingsMessage,
                             onBack = { screen = settingsReturnScreen },
                             onOpenTools = { showTools() },
-                            onManageProvider = { connectTarget = it },
+                            onThemeChange = { value ->
+                                themeMode = value
+                                preferences.edit().putString("theme", value.name).apply()
+                            },
+                            onAccentChange = { value ->
+                                accentMode = value
+                                preferences.edit().putString("accent", value.name).apply()
+                            },
+                            onRememberConnectionsChange = ::setRememberConnections,
+                            onSaveJobHistoryChange = ::setSaveJobHistory,
                         )
                         AppScreen.TOOLS -> ToolsScreen(
                             providers = providerCatalog,
@@ -653,9 +895,22 @@ private fun HyperPoolApp(resumeVersion: Int) {
         ConnectDialog(
             provider = target,
             existing = connections[target.id],
+            saved = savedConnectionDrafts[target.id],
+            persistent = rememberConnections,
             failureMessage = { error -> accessError(target.id, error) },
             onConnected = { connection ->
                 connections[target.id] = connection
+                savedConnectionDrafts.remove(target.id)
+                if (rememberConnections) {
+                    val connectionSnapshot = connections.toMap()
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { credentialVault.write(connectionSnapshot) }
+                        } catch (error: Exception) {
+                            settingsMessage = error.message ?: "Could not save encrypted provider credentials."
+                        }
+                    }
+                }
                 val resumeAfterAuthorization = target.id == "colab" && retryAfterColabAuth && connection.accessToken.isNotBlank()
                 retryAfterColabAuth = false
                 accessStates[target.id] = if (target.id == "colab" && connection.accessToken.isBlank()) {
@@ -711,8 +966,6 @@ private fun HomeScreen(
     latestJobs: List<JobRun>,
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit,
-    onOpenProviders: () -> Unit,
-    onOpenJobs: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
@@ -752,16 +1005,17 @@ private fun HomeScreen(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recent runs", color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("This session", color = MutedText, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onOpenJobs))
+            Text(if (latestJobs.isEmpty()) "None yet" else "Latest ${latestJobs.size}", color = MutedText, fontSize = 12.sp)
         }
         if (latestJobs.isEmpty()) {
-            EmptyPanel("No runs yet", "Run output will appear here after a provider accepts execution.", onOpenTerminal, "Open terminal")
+            CardShell(color = Raised) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("No runs yet", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Completed and failed provider calls will appear here.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
         } else {
             latestJobs.forEach { JobCard(it, compact = true) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ButtonSecondary("Providers", onOpenProviders, Modifier.weight(1f))
-            ButtonSecondary("All runs", onOpenJobs, Modifier.weight(1f))
         }
     }
 }
@@ -826,6 +1080,7 @@ private fun TerminalScreen(
 ) {
     val executionSupported = connection != null && commandTool != null
     val connectionState = providerConnectionState(connection, accessState, executionSupported)
+    val authorizationRequired = connectionState is ProviderConnectionState.AuthorizationRequired
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -874,6 +1129,7 @@ private fun TerminalScreen(
                     value = command,
                     onValueChange = onCommandChange,
                     modifier = Modifier.fillMaxWidth().height(if (isColabCode) 196.dp else 150.dp),
+                    enabled = !authorizationRequired,
                     textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp),
                     placeholder = {
                         Text(
@@ -889,12 +1145,12 @@ private fun TerminalScreen(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onRun,
-                    enabled = !running && connection != null && commandTool != null && command.isNotBlank(),
+                    enabled = !running && connection != null && commandTool != null && (authorizationRequired || command.isNotBlank()),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = LimeStrong,
-                        contentColor = Ink,
+                        contentColor = OnAccent,
                         disabledContainerColor = Raised,
                         disabledContentColor = MutedText,
                     ),
@@ -915,7 +1171,7 @@ private fun TerminalScreen(
                 Text(
                     when {
                         connection == null -> "Connect an MCP server from Providers to continue."
-                        connectionState is ProviderConnectionState.AuthorizationRequired -> "Add or update provider credentials before running."
+                        authorizationRequired -> "Update provider credentials to unlock the editor and run code."
                         commandTool == null -> "This server has no command runner. Open MCP tools to inspect and call the tools it does provide."
                         command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
                         isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
@@ -927,7 +1183,7 @@ private fun TerminalScreen(
                 )
             }
         }
-        if (connectionState is ProviderConnectionState.AuthorizationRequired && connection != null) {
+        if (connectionState is ProviderConnectionState.AuthorizationRequired) {
             ButtonSecondary("Manage ${provider.name} access", onManageAccess, Modifier.fillMaxWidth())
         }
         if (runStatus != null) StatusLine(runStatus, runError != null)
@@ -942,110 +1198,207 @@ private fun TerminalScreen(
 }
 
 @Composable
-private fun JobsScreen(jobs: List<JobRun>, onOpenSettings: () -> Unit, onOpenTerminal: () -> Unit) {
+private fun JobsScreen(jobs: List<JobRun>, historySaved: Boolean, onOpenSettings: () -> Unit, onOpenTerminal: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BrandHeader(onAction = onOpenSettings)
         Text("Jobs", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Execution attempts from this app session.", color = SecondaryText, fontSize = 13.sp)
+        Text(if (historySaved) "Saved locally on this device." else "Execution attempts from this app session.", color = SecondaryText, fontSize = 13.sp)
         if (jobs.isEmpty()) {
             EmptyPanel("No runs yet", "A run appears here after a provider tool is called.", onOpenTerminal, "Open terminal")
         } else {
             jobs.forEach { JobCard(it, compact = false) }
         }
-        InfoPanel("History is kept in memory for this session. HyperPool does not yet persist or resume provider jobs.")
+        InfoPanel(if (historySaved) "The latest 100 job records are stored in local SQLite and are not encrypted. Provider job execution still cannot be resumed after the app closes." else "Turn on Save job history in Settings to keep these records after the app closes.")
     }
 }
 
 @Composable
 private fun SettingsScreen(
-    connections: Map<String, McpConnection>,
-    accessStates: Map<String, AccessState>,
+    themeMode: ThemeMode,
+    accentMode: AccentMode,
+    rememberConnections: Boolean,
+    saveJobHistory: Boolean,
+    busy: Boolean,
+    busyMessage: String?,
+    message: String?,
     onBack: () -> Unit,
     onOpenTools: () -> Unit,
-    onManageProvider: (ProviderInfo) -> Unit,
+    onThemeChange: (ThemeMode) -> Unit,
+    onAccentChange: (AccentMode) -> Unit,
+    onRememberConnectionsChange: (Boolean) -> Unit,
+    onSaveJobHistoryChange: (Boolean) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val appVersion = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${packageInfo.versionName ?: "Unknown"} · build ${if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()}"
+        }.getOrDefault("Version unavailable")
+    }
+    var developerExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BrandHeader(onAction = onBack, isBack = true)
         Text("Settings", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Manage provider access and inspect MCP capabilities.", color = SecondaryText, fontSize = 13.sp)
+        Text("Set how HyperPool looks and what it keeps on this device.", color = SecondaryText, fontSize = 13.sp)
 
         CardShell {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Eyebrow("PROVIDER CONNECTIONS")
-                providerCatalog.forEach { provider ->
-                    val connection = connections[provider.id]
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ProviderMark(provider, selected = false, size = 32)
-                        Spacer(Modifier.width(9.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(provider.name, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (connection == null) "Not connected" else {
-                                    val status = providerConnectionState(
-                                        connection,
-                                        accessStates[provider.id] ?: AccessState.UNVERIFIED,
-                                        McpClient.commandTool(connection) != null,
-                                    )
-                                    "${connection.tools.size} tools · ${status.label}"
-                                },
-                                color = if (connection == null) MutedText else SecondaryText,
-                                fontSize = 11.sp,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onManageProvider(provider) },
-                            modifier = Modifier.heightIn(min = 44.dp),
-                            border = BorderStroke(1.dp, Line),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(if (connection == null) "Connect" else "Manage", color = Lime, fontSize = 11.sp)
-                        }
-                    }
+                Eyebrow("APPEARANCE")
+                PreferenceDropdown(
+                    label = "Theme",
+                    value = themeMode.title,
+                    options = ThemeMode.entries.map { it.title },
+                    onSelected = { title -> ThemeMode.entries.firstOrNull { it.title == title }?.let(onThemeChange) },
+                )
+                PreferenceDropdown(
+                    label = "Accent color",
+                    value = accentMode.title,
+                    options = AccentMode.entries.map { it.title },
+                    onSelected = { title -> AccentMode.entries.firstOrNull { it.title == title }?.let(onAccentChange) },
+                )
+            }
+        }
+
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Eyebrow("LANGUAGE")
+                Text("English", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Only English text is included in this build. A language picker will be useful once translated strings are available.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        }
+
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Eyebrow("PRIVACY & DATA")
+                PreferenceSwitch(
+                    title = "Remember provider connections",
+                    detail = "Encrypt endpoints and bearer tokens with Android Keystore. HyperPool reconnects on the next launch.",
+                    checked = rememberConnections,
+                    enabled = !busy,
+                    onCheckedChange = onRememberConnectionsChange,
+                )
+                PreferenceSwitch(
+                    title = "Save job history",
+                    detail = "Keep the latest 100 call records in local SQLite. Job output is not encrypted.",
+                    checked = saveJobHistory,
+                    enabled = !busy,
+                    onCheckedChange = onSaveJobHistoryChange,
+                )
+                if (busy) Text(busyMessage ?: "Saving settings…", color = Lime, fontSize = 11.sp)
+                message?.let {
+                    Text(it, color = if (it.startsWith("Could not")) ErrorColor else Success, fontSize = 11.sp, lineHeight = 16.sp)
                 }
             }
         }
 
-        CardShell(border = BorderStroke(1.dp, Color(0xFF4C4229)), color = Color(0xFF17160F)) {
+        CardShell {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Google Colab authorization", color = Warning, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Listing Colab tools only confirms that the endpoint responds. Provider calls need a current Google OAuth access token with this scope:",
-                    color = SecondaryText,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-                Text("https://www.googleapis.com/auth/colaboratory", color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                Text(
-                    "HyperPool currently accepts a bearer token in Manage Google Colab. Tokens are kept in memory for this app session and can expire.",
-                    color = SecondaryText,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-                ButtonSecondary(
-                    "Colab auth documentation",
-                    { uriHandler.openUri("https://developers.google.com/colab/api/reference/mcp") },
-                    Modifier.fillMaxWidth(),
-                )
-                ButtonSecondary("Manage Google Colab", { onManageProvider(providerCatalog.first { it.id == "colab" }) }, Modifier.fillMaxWidth())
+                Eyebrow("ABOUT")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(36.dp).background(Lime, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                        Image(
+                            painterResource(R.drawable.ic_hyperpool_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp),
+                            colorFilter = ColorFilter.tint(OnAccent),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("HyperPool", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(appVersion, color = MutedText, fontSize = 11.sp)
+                    }
+                }
+                Text("An open-source Android control app for connecting to compute providers through MCP.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("Developer: Biggybird · License: MIT", color = SecondaryText, fontSize = 11.sp)
+                ButtonSecondary("GitHub repository", { uriHandler.openUri("https://github.com/biggybird/HyperPool") }, Modifier.fillMaxWidth())
+                ButtonSecondary("README and setup notes", { uriHandler.openUri("https://github.com/biggybird/HyperPool#readme") }, Modifier.fillMaxWidth())
+                ButtonSecondary("Report a bug", { uriHandler.openUri("https://github.com/biggybird/HyperPool/issues/new") }, Modifier.fillMaxWidth())
             }
         }
 
         CardShell {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("MCP tool console", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Inspect a provider's input schema and call its tools with JSON arguments.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
-                ButtonPrimary("Open MCP tools", onOpenTools, Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Developer tools", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Advanced MCP inspection", color = SecondaryText, fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { developerExpanded = !developerExpanded },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    border = BorderStroke(1.dp, Line),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(if (developerExpanded) "Hide" else "Show", color = Lime, fontSize = 11.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = SecondaryText)
+                }
+            }
+            if (developerExpanded) {
+                Spacer(Modifier.height(8.dp))
+                Text("Inspect provider tool schemas and make direct MCP tool calls.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                ButtonPrimary("Open MCP tool console", onOpenTools, Modifier.fillMaxWidth())
             }
         }
+    }
+}
 
-        InfoPanel("Provider connections and tokens are currently session-only. Closing HyperPool clears them.")
+@Composable
+private fun PreferenceDropdown(
+    label: String,
+    value: String,
+    options: List<String>,
+    onSelected: (String) -> Unit,
+) {
+    var expanded by remember(label) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                border = BorderStroke(1.dp, Line),
+            ) {
+                Text(value, color = PrimaryText, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = SecondaryText)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option) },
+                        onClick = { expanded = false; onSelected(option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreferenceSwitch(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 2.dp)) {
+            Text(title, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = SecondaryText, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1122,7 +1475,7 @@ private fun ToolsScreen(
             }
 
             if (connectionState is ProviderConnectionState.AuthorizationRequired) {
-                CardShell(border = BorderStroke(1.dp, Color(0xFF573532))) {
+                CardShell(border = BorderStroke(1.dp, activePalette.errorBorder), color = activePalette.errorSurface) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Provider authorization is required", color = ErrorColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text("Tool calls are currently rejected. Update this provider's credentials, then retry.", color = SecondaryText, fontSize = 12.sp)
@@ -1196,9 +1549,9 @@ private fun ToolsScreen(
                             enabled = connection != null && !running && numericDraftsValid,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(11.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink, disabledContainerColor = Raised, disabledContentColor = MutedText),
+                            colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = OnAccent, disabledContainerColor = Raised, disabledContentColor = MutedText),
                         ) {
-                            if (running) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Ink, strokeWidth = 2.dp)
+                            if (running) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = OnAccent, strokeWidth = 2.dp)
                             else if (!numericDraftsValid) Text("Enter a valid number", fontWeight = FontWeight.Bold)
                             else Text("Call tool", fontWeight = FontWeight.Bold)
                         }
@@ -1230,7 +1583,7 @@ private fun ToolsScreen(
                 matchingTools.take(24).forEach { tool ->
                     CardShell(
                         modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onSelectTool(tool) },
-                        color = if (tool.name == selectedToolName) Color(0xFF141D14) else Panel,
+                        color = if (tool.name == selectedToolName) activePalette.selectedSurface else Panel,
                         border = BorderStroke(1.dp, if (tool.name == selectedToolName) StrongLine else Line),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1364,10 +1717,10 @@ private fun hasInvalidNumericDraft(tool: McpTool, drafts: Map<String, String>): 
 private fun BrandHeader(onAction: () -> Unit, isBack: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
         Box(
-            modifier = Modifier.size(34.dp).background(Lime, RoundedCornerShape(10.dp)),
+            modifier = Modifier.size(36.dp).background(Lime, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Text("H", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            Image(painterResource(R.drawable.ic_hyperpool_logo), contentDescription = null, modifier = Modifier.size(26.dp), colorFilter = ColorFilter.tint(OnAccent))
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1382,7 +1735,7 @@ private fun BrandHeader(onAction: () -> Unit, isBack: Boolean = false) {
 
 @Composable
 private fun AvailabilityCard(compact: Boolean = false) {
-    CardShell(border = BorderStroke(1.dp, Color(0xFF4C4229)), color = Color(0xFF17160F)) {
+    CardShell(border = BorderStroke(1.dp, activePalette.warningBorder), color = activePalette.warningSurface) {
         Row(verticalAlignment = Alignment.Top) {
             Icon(Icons.Outlined.Info, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
@@ -1413,7 +1766,7 @@ private fun ProviderCard(
     val stroke = if (selected) StrongLine else Line
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF141D14) else Panel),
+        colors = CardDefaults.cardColors(containerColor = if (selected) activePalette.selectedSurface else Panel),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, stroke),
     ) {
@@ -1441,7 +1794,12 @@ private fun ProviderCard(
                     border = BorderStroke(1.dp, Line),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 ) {
-                    Text(if (connection == null) "Connect" else "Manage", color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (connection == null && connectionState !is ProviderConnectionState.AuthorizationRequired) "Connect" else "Manage",
+                        color = Lime,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1449,8 +1807,9 @@ private fun ProviderCard(
                 StatusDot(connected = connection != null)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (connection == null) "Not connected" else "${connection.tools.size} tools · ${connectionState.label}",
+                    if (connection == null) connectionState.label else "${connection.tools.size} tools · ${connectionState.label}",
                     color = when {
+                        connection == null && connectionState is ProviderConnectionState.AuthorizationRequired -> ErrorColor
                         connection == null -> MutedText
                         connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed -> Success
                         connectionState is ProviderConnectionState.AuthorizationRequired -> ErrorColor
@@ -1461,7 +1820,9 @@ private fun ProviderCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(if (provider.gpu) "GPU status unknown" else "GPU not offered", color = MutedText, fontSize = 10.sp, maxLines = 1)
+                if (connection != null || !provider.gpu) {
+                    Text(if (provider.gpu) "GPU status unknown" else "GPU not offered", color = MutedText, fontSize = 10.sp, maxLines = 1)
+                }
             }
         }
     }
@@ -1536,7 +1897,7 @@ private fun ButtonPrimary(label: String, onClick: () -> Unit, modifier: Modifier
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(11.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink),
+        colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = OnAccent),
     ) { Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
 }
 
@@ -1561,7 +1922,7 @@ private fun StatusLine(status: String, failed: Boolean) {
 
 @Composable
 private fun OutputPanel(status: String?, error: String?, output: String, toolName: String?) {
-    CardShell(border = BorderStroke(1.dp, if (error == null) Line else Color(0xFF573532))) {
+    CardShell(border = BorderStroke(1.dp, if (error == null) Line else activePalette.errorBorder)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (error != null) "Execution error" else "Output", color = if (error != null) ErrorColor else Lime, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -1632,27 +1993,29 @@ private fun InfoPanel(text: String) {
 private fun ConnectDialog(
     provider: ProviderInfo,
     existing: McpConnection?,
+    saved: StoredConnection?,
+    persistent: Boolean,
     failureMessage: (Throwable) -> String,
     onConnected: (McpConnection) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var endpoint by remember(provider.id) {
-        mutableStateOf(existing?.endpoint ?: if (provider.id == "colab") "https://colaboratory.googleapis.com/mcp" else "")
+        mutableStateOf(existing?.endpoint ?: saved?.endpoint ?: provider.auth.defaultEndpoint)
     }
-    var token by remember(provider.id) { mutableStateOf(existing?.accessToken.orEmpty()) }
+    var token by remember(provider.id) { mutableStateOf(existing?.accessToken ?: saved?.accessToken.orEmpty()) }
     var connecting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Raised,
-        title = { Text(if (existing == null) "Connect ${provider.name}" else "Manage ${provider.name}", color = PrimaryText, fontSize = 19.sp) },
+        title = { Text(if (existing == null && saved == null) "Connect ${provider.name}" else "Manage ${provider.name}", color = PrimaryText, fontSize = 19.sp) },
         text = {
             Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    if (provider.id == "colab") "Connect to Colab and inspect its tools. Listing tools does not confirm that runtime calls are authorized."
-                    else "Connect an MCP server and inspect the tools it exposes.",
+                    provider.auth.connectIntro,
                     color = SecondaryText,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -1671,23 +2034,34 @@ private fun ConnectDialog(
                     value = token,
                     onValueChange = { token = it; failure = null },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (provider.id == "colab") "Google OAuth access token" else "Bearer token (optional)") },
+                    label = { Text(provider.auth.tokenLabel) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = inputColors(),
                 )
                 Spacer(Modifier.height(9.dp))
                 Text(
-                    if (provider.id == "colab") "Colab calls need a current OAuth token with https://www.googleapis.com/auth/colaboratory. HyperPool does not yet launch Google sign-in. The token stays in memory for this session."
-                    else "Only connect to a server you trust. The token stays in memory and is not saved to disk.",
+                    provider.auth.explanation + if (persistent) {
+                        " Saved credentials are encrypted with Android Keystore."
+                    } else {
+                        " The token stays in memory for this app session."
+                    },
                     color = MutedText,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                 )
+                provider.auth.docsUrl?.let { docsUrl ->
+                    Spacer(Modifier.height(6.dp))
+                    ButtonSecondary(provider.auth.docsLabel ?: "Authorization documentation", { uriHandler.openUri(docsUrl) }, Modifier.fillMaxWidth())
+                }
                 existing?.let { connection ->
                     Spacer(Modifier.height(10.dp))
                     Text("Endpoint reachable · ${connection.serverName}", color = Warning, fontSize = 12.sp)
                     Text(connection.tools.joinToString(" · ") { it.name }, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.sp)
+                }
+                if (existing == null && saved != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("The saved connection did not restore. Check the endpoint and token, then reconnect.", color = Warning, fontSize = 12.sp, lineHeight = 17.sp)
                 }
                 failure?.let {
                     Spacer(Modifier.height(10.dp))
@@ -1718,8 +2092,8 @@ private fun ConnectDialog(
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink),
-            ) { Text(if (connecting) "Connecting…" else if (existing == null) "Connect" else "Update connection", fontWeight = FontWeight.Bold) }
+                colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = OnAccent),
+            ) { Text(if (connecting) "Connecting…" else if (existing == null && saved == null) "Connect" else "Update connection", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Close", color = SecondaryText) } },
     )

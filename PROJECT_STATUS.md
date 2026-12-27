@@ -1,7 +1,7 @@
 # HyperPool: Project Overview and Progress
 
 **Status snapshot:** 2026-12-27  
-**Current Android build:** GitHub Actions run [52108638453](https://github.com/biggybird/HyperPool/actions/runs/52108638453) passed after the audit fixes.
+**Current Android build:** V3 audit updates are in progress; the next GitHub Actions build will verify them.
 
 ## What HyperPool is
 
@@ -11,36 +11,38 @@ The product is designed around free and user-provided compute, so access is best
 
 HyperPool connects to MCP servers. The provider names shown in the app are a catalog; they do not mean HyperPool already has a built-in, fully tested integration for each provider.
 
-## Progress: 9 implemented feature groups
+## Progress: 10 implemented feature groups
 
 | # | Feature group | Current state |
 |---|---|---|
-| 1 | Android app and navigation | Home, Providers, Terminal, Jobs, Settings, and MCP Tools screens are implemented in Kotlin and Jetpack Compose. The main four screens use bottom navigation; Settings is available from the header. |
-| 2 | Provider catalog and identity | The app lists Kaggle, Google Colab, Hugging Face, Lightning AI, GitHub Actions, and a user-owned worker. Vector brand marks are included where available. |
-| 3 | MCP connection and discovery | Users can enter an HTTPS MCP endpoint and bearer token. HyperPool negotiates MCP, discovers tools, and reads their descriptions and input schemas. Connections and tokens currently stay in memory for the app session. |
-| 4 | MCP tool console | Users can search discovered tools, inspect their input schema, and call tools. Common schema types now render as text, numeric, boolean, and enum controls; required fields and types are checked before submission. Advanced JSON remains available for nested values and unusual schemas. |
-| 5 | Command terminal | The terminal can call a narrow set of recognized command tools when their schemas match the supported command input. Drafts are kept separately per provider. Providers without such a tool cannot run arbitrary terminal commands through this screen. |
-| 6 | Google Colab code workflow | HyperPool recognizes Colab's `execute_code`, can list existing runtimes and eligible runtime types, create a runtime after an explicit choice, open or reuse a kernel session, and submit Python code with an execution ID. The editor shows a valid Python example as its placeholder. |
-| 7 | Unified connection and authorization status | Screens use the same connection state labels. Colab credentials are checked on provider selection, app resume, and after connection setup. Missing credentials show `Authorization required`; recognized 401/403 failures from HTTP or tool results lead to credential recovery. Saving credentials from the runtime recovery flow retries runtime listing. GPU availability stays unknown unless a provider reports it. |
-| 8 | Session activity and settings | Completed and failed tool calls appear in Jobs. Settings links to provider management, Colab authorization guidance, and the MCP tool console. Connections, credentials, and job history remain session-only. |
-| 9 | Python job-spec CLI | The repository includes a Python CLI that validates job specifications and displays capability-based provider candidates. It does not submit these jobs to cloud providers. |
+| 1 | Android app, navigation, and brand | Home, Providers, Terminal, Jobs, Settings, and MCP Tools are implemented in Kotlin and Jetpack Compose. A custom adaptive launcher icon, monochrome icon, splash mark, and shared in-app vector mark are included. |
+| 2 | Provider catalog | The app lists Kaggle, Google Colab, Hugging Face, Lightning AI, GitHub Actions, and a user-owned worker. Provider cards show logos and avoid GPU status noise for disconnected GPU providers. |
+| 3 | MCP connection and discovery | Users can enter an HTTPS MCP endpoint and bearer token. HyperPool negotiates MCP, discovers tools, and reads their descriptions and input schemas. Saved endpoints and tokens are optional and encrypted with an Android Keystore AES-GCM key. |
+| 4 | MCP tool console | Common schema types render as text, numeric, boolean, and enum controls. Required fields and types are checked before calls; advanced JSON remains available for nested values and unusual schemas. |
+| 5 | Command terminal | Recognized command tools can run when their schemas match the supported command input. Drafts are separate per provider. The editor locks when authorization is rejected and unlocks after credentials are updated. |
+| 6 | Google Colab code workflow | HyperPool recognizes Colab's `execute_code`, lists runtimes and eligible runtime types, creates a runtime after explicit choice, opens or reuses a kernel session, and submits Python with an execution ID. |
+| 7 | Connection and authorization status | Screens use common connection labels. Colab access is checked on provider selection, app resume, and connection setup. Missing or rejected credentials lead to an inline recovery path; saved credentials from runtime recovery retry runtime listing. GPU availability stays unknown unless a provider reports it. |
+| 8 | Application settings | Settings now owns appearance (System, Light, Dark, and Lime/Blue/Violet accents), privacy choices, About, repository and bug-report links, and collapsed developer tools. Provider management stays in Providers. |
+| 9 | Job history | Completed and failed calls appear in Jobs. Users can opt in to storing up to 100 records in a local SQLite database; provider sessions themselves are not resumed after restart. |
+| 10 | Python job-spec CLI | The repository includes a Python CLI that validates job specifications and displays capability-based provider candidates. It does not submit these jobs to cloud providers. |
 
 ## What is partial or not implemented
 
-- **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool can now detect missing credentials before execution and preflight access, but still lets the user provide a bearer token manually. It does not launch Google sign-in or refresh expired tokens. A rejected or expired token opens the credential recovery path.
+- **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool still accepts the token manually and does not launch Google sign-in or refresh expired tokens. Native PKCE needs a registered Android OAuth client and real-account verification.
 - **Provider-specific integrations:** The catalog is broader than the current adapters. Kaggle, Hugging Face, Lightning AI, GitHub Actions, and the user-owned worker do not yet have complete built-in connection and execution flows. They can only be used through an MCP endpoint the user supplies, and their tools determine what actions are possible.
 - **Availability and quotas:** There is no unified live GPU inventory or quota monitor. Providers that do not report live status remain unknown.
-- **Persistent data:** Connections, credentials, terminal drafts, and job history are not persisted across app restarts. Settings currently manages session connections and explains the auth state; it does not yet store general user preferences.
-- **Job lifecycle:** HyperPool does not yet persist jobs, reconnect to them after restart, stream logs continuously, or provide a general cancel/resume workflow.
+- **Language support:** English is the only bundled language. A language selector should wait until translated resources exist.
+- **Provider auth abstraction:** Provider metadata now supplies labels, help, and documentation links, but native OAuth, API-key, custom-header, SSH, and local-worker strategies still need real provider adapters.
+- **Job lifecycle:** HyperPool can preserve a local history of calls, but does not reconnect to provider jobs after restart, stream logs continuously, or provide a general cancel/resume workflow.
 - **Project files:** There is no general project upload, dataset browser, or artifact download workflow yet.
 
 ## Recommended roadmap
 
 ### Priority 0: Make the first real run dependable
 
-1. Add a Google OAuth sign-in flow for Android using a registered OAuth client, the Colab scope, and safe token refresh. Keep client secrets out of the app and repository.
-2. Verify the complete Colab path on a real account: authenticate, list runtimes, reuse a runtime, run Python, display output, and recover from expired credentials and quota errors.
-3. Review the new preflight behavior against real Colab authorization failures and ensure the runtime chooser retry works after credentials are updated.
+1. Add native Google OAuth sign-in using a registered Android OAuth client, the Colab scope, and safe token refresh. Keep client secrets out of the app and repository.
+2. Verify the full Colab path on a real account, including saved credential restoration, expired-token recovery, output, and quota errors.
+3. Add translated string resources before exposing a real app-language selector.
 
 ### Priority 1: Turn the provider list into working integrations
 
@@ -50,7 +52,7 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ### Priority 2: Improve project and job workflows
 
-7. Add opt-in secure persistence for provider configuration and durable job history, with credentials held in Android-secure storage and a clear disconnect/revoke action.
+7. Add a clear disconnect/revoke action for saved provider credentials and consider encrypting locally stored job outputs.
 8. Add job details with streamed output, cancellation where the provider supports it, and safe retries that do not accidentally submit duplicate work.
 9. Add project file and dataset transfer for providers that expose documented upload and download APIs.
 10. Build the user-owned worker as a separate, explicitly paired agent with clear permissions and a secure transport.
@@ -71,4 +73,4 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## Current build
 
-The Android debug APK is produced by the repository's GitHub Actions workflow. The latest recorded run passed: [Android build 52108638453](https://github.com/biggybird/HyperPool/actions/runs/52108638453).
+The Android debug APK is produced by the repository's GitHub Actions workflow. The V3 audit changes are waiting for the next build result.
