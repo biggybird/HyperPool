@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -938,6 +939,7 @@ private fun HyperPoolApp(resumeVersion: Int) {
                                 },
                                 onOpenHelp = { showAuxiliary(AppScreen.HELP) },
                                 onSelectProvider = ::selectProvider,
+                                onConnectProvider = { provider -> selectProvider(provider.id); connectTarget = provider },
                                 onOpenRun = { screen = AppScreen.TERMINAL },
                                 onOpenTools = { id -> toolProviderId = id; showTools() },
                                 onOpenJobs = { screen = AppScreen.JOBS },
@@ -1150,7 +1152,7 @@ private fun AppTopBar(
 ) {
     Surface(color = Panel, tonalElevation = 0.dp) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = if (screen in mainScreens) onMenu else onBack, modifier = Modifier.size(48.dp)) {
@@ -1162,11 +1164,28 @@ private fun AppTopBar(
             }
             Text(screen.title, color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (screen in mainScreens) {
+                val providerLabel = when (provider.id) {
+                    "colab" -> "Colab"
+                    "huggingface" -> "Hugging Face"
+                    "lightning" -> "Lightning"
+                    "github" -> "GitHub"
+                    "byo" -> "Worker"
+                    else -> provider.name
+                }
+                val statusLabel = when (connectionState) {
+                    ProviderConnectionState.Disconnected -> "Offline"
+                    ProviderConnectionState.Anonymous -> "Anonymous"
+                    ProviderConnectionState.ToolsListed -> "Connected"
+                    ProviderConnectionState.AccessUnverified -> "Checking"
+                    ProviderConnectionState.AuthorizationRequired -> "Auth needed"
+                    ProviderConnectionState.AccessConfirmed -> "Authorized"
+                    ProviderConnectionState.Ready -> "Ready"
+                }
                 StatusPill(
-                    label = "${provider.name} · ${connectionState.label}",
+                    label = "$providerLabel · $statusLabel",
                     positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
                     error = connectionState is ProviderConnectionState.AuthorizationRequired,
-                    modifier = Modifier.padding(end = 8.dp).widthIn(max = 170.dp),
+                    modifier = Modifier.padding(end = 8.dp).widthIn(max = 142.dp),
                 )
             }
         }
@@ -1259,6 +1278,7 @@ private fun HomeScreen(
     onDismissNotice: () -> Unit,
     onOpenHelp: () -> Unit,
     onSelectProvider: (String) -> Unit,
+    onConnectProvider: (ProviderInfo) -> Unit,
     onOpenRun: () -> Unit,
     onOpenTools: (String) -> Unit,
     onOpenJobs: () -> Unit,
@@ -1281,6 +1301,23 @@ private fun HomeScreen(
                     Text("Connect your first provider", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text("Add a trusted MCP endpoint to inspect its tools and see what it can run.", color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp)
                     ButtonPrimary("Browse providers", onOpenProviders, Modifier.fillMaxWidth())
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Quick connect", color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButtonLike("All providers", onOpenProviders)
+            }
+            providerCatalog.take(3).forEach { provider ->
+                CardShell {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProviderMark(provider, selected = false, size = 38)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(provider.name, color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(provider.note, color = SecondaryText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        ButtonSecondary("Connect", { onConnectProvider(provider) })
+                    }
                 }
             }
         } else {
@@ -1362,7 +1399,7 @@ private fun AvailabilityCard(onDismiss: (() -> Unit)? = null, onHelp: (() -> Uni
             if (onDismiss != null || onHelp != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     onDismiss?.let { ButtonSecondary("Got it", it, Modifier.weight(1f)) }
-                    onHelp?.let { ButtonSecondary("Why this changes", it, Modifier.weight(1f)) }
+                    onHelp?.let { ButtonSecondary("Help", it, Modifier.weight(1f)) }
                 }
             }
         }
@@ -1547,8 +1584,7 @@ private fun JobsScreen(
         Text(if (historySaved) "Saved locally on this device." else "Execution attempts from this app session.", color = SecondaryText, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("All", "Completed", "Failed").forEach { option ->
-                if (filter == option) ButtonPrimary(option, { filter = option }, Modifier.weight(1f))
-                else ButtonSecondary(option, { filter = option }, Modifier.weight(1f))
+                JobFilterButton(label = option, selected = filter == option, onClick = { filter = option }, modifier = Modifier.weight(1f))
             }
         }
         if (visible.isEmpty()) {
@@ -1564,6 +1600,32 @@ private fun JobsScreen(
                     ButtonSecondary("Open privacy settings", onOpenSettings, Modifier.fillMaxWidth())
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun JobFilterButton(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier.heightIn(min = 48.dp),
+            shape = shape,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = OnAccent),
+        ) {
+            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier.heightIn(min = 48.dp),
+            shape = shape,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            border = BorderStroke(1.dp, Line),
+        ) {
+            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Lime)
         }
     }
 }
