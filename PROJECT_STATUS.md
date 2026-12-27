@@ -1,7 +1,7 @@
 # HyperPool: Project Overview and Progress
 
 **Status snapshot:** 2026-12-27  
-**Current Android build:** GitHub Actions run [52120653639](https://github.com/biggybird/HyperPool/actions/runs/52120653639) passed with the supplied star logo and context-aware Terminal routing.
+**Current Android build:** GitHub Actions run [52123442393](https://github.com/biggybird/HyperPool/actions/runs/52123442393) passed with encrypted job output, local credential removal, and provider tool-check timestamps.
 
 ## What HyperPool is
 
@@ -29,7 +29,7 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 ## What is partial or not implemented
 
 - **Colab sign-in:** Colab tool execution needs a current Google OAuth access token with the Colab scope. HyperPool still accepts the token manually and does not launch Google sign-in or refresh expired tokens. HTTP 401 guidance calls out expired or invalid tokens; HTTP 403 guidance covers the Colab scope, API access, and a quota project if required. Native PKCE still needs a registered Android OAuth client and real-account verification.
-- **Google setup cost and access:** Registering an OAuth client does not itself incur a fee. Google’s Colab MCP setup currently asks for a Cloud project with billing enabled, so the full setup is not guaranteed to be charge-free. Native sign-in is deferred until a billing-project decision and Android client configuration are available.
+- **Google setup cost and access:** Registering an OAuth client does not itself incur a fee. Google’s Colab MCP setup currently asks for a Cloud project with billing enabled, so the full setup is not guaranteed to be charge-free. Native sign-in is deferred per the user's preference to avoid that setup for now.
 - **Provider-specific integrations:** The catalog is broader than the current adapters. Kaggle, Hugging Face, Lightning AI, GitHub Actions, and the user-owned worker do not yet have complete built-in connection and execution flows. They can only be used through an MCP endpoint the user supplies, and their tools determine what actions are possible.
 - **Availability and quotas:** There is no unified live GPU inventory or quota monitor. Providers that do not report live status remain unknown.
 - **Language support:** English is the only bundled language. A language selector should wait until translated resources exist.
@@ -75,4 +75,4 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## Current build
 
-The Android debug APK is produced by the repository's GitHub Actions workflow. The latest run passed: [Android build 52120653639](https://github.com/biggybird/HyperPool/actions/runs/52120653639).
+The Android debug APK is produced by the repository's GitHub Actions workflow. The latest run passed: [Android build 52123442393](https://github.com/biggybird/HyperPool/actions/runs/52123442393).
