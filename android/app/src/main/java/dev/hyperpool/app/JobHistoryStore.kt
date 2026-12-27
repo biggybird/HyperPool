@@ -14,7 +14,8 @@ internal class JobHistoryStore(context: Context) : SQLiteOpenHelper(context, DAT
             "CREATE TABLE $TABLE_JOBS (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                 "provider TEXT NOT NULL, command TEXT NOT NULL, state TEXT NOT NULL, " +
-                "output TEXT NOT NULL DEFAULT '', output_ciphertext TEXT NOT NULL DEFAULT '', error INTEGER NOT NULL)",
+                "output TEXT NOT NULL DEFAULT '', output_ciphertext TEXT NOT NULL DEFAULT '', error INTEGER NOT NULL, " +
+                "created_at INTEGER NOT NULL DEFAULT 0)",
         )
     }
 
@@ -32,6 +33,10 @@ internal class JobHistoryStore(context: Context) : SQLiteOpenHelper(context, DAT
                 }
                 database.update(TABLE_JOBS, values, "id=?", arrayOf(id.toString()))
             }
+        }
+        if (oldVersion < 3) {
+            database.execSQL("ALTER TABLE $TABLE_JOBS ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+            database.execSQL("UPDATE $TABLE_JOBS SET created_at=${System.currentTimeMillis()} WHERE created_at=0")
         }
     }
 
@@ -83,6 +88,7 @@ internal class JobHistoryStore(context: Context) : SQLiteOpenHelper(context, DAT
         put("output", "")
         put("output_ciphertext", outputVault.seal(job.output))
         put("error", if (job.error) 1 else 0)
+        put("created_at", job.createdAtMillis)
     }
 
     private fun JobRun.toValues() = ContentValues().also { it.putJob(this) }
@@ -96,11 +102,12 @@ internal class JobHistoryStore(context: Context) : SQLiteOpenHelper(context, DAT
             ?.let(outputVault::open)
             ?: getString(getColumnIndexOrThrow("output")),
         error = getInt(getColumnIndexOrThrow("error")) != 0,
+        createdAtMillis = getLong(getColumnIndexOrThrow("created_at")).takeIf { it > 0L } ?: System.currentTimeMillis(),
     )
 
     private companion object {
         const val DATABASE_NAME = "hyperpool_job_history.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
         const val TABLE_JOBS = "jobs"
         const val MAX_JOBS = 100
     }

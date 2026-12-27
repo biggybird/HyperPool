@@ -2,6 +2,8 @@ package dev.hyperpool.app
 
 import android.os.Bundle
 import android.os.Build
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,9 +39,14 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,14 +61,20 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Typography
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -123,13 +137,13 @@ private data class HyperPalette(
 )
 
 private val DarkPalette = HyperPalette(
-    background = Color(0xFF080B08), surface = Color(0xFF111712), raised = Color(0xFF171F18),
-    input = Color(0xFF090D0A), line = Color(0xFF596A5A), strongLine = Color(0xFF71846D),
-    accent = Color(0xFFB7F36B), strongAccent = Color(0xFF9FEA38), onAccent = Color(0xFF080B08),
-    primaryText = Color(0xFFF2F5EF), secondaryText = Color(0xFFA6B0A4), mutedText = Color(0xFF778276),
-    success = Color(0xFF7DDA8B), warning = Color(0xFFE8BD69), error = Color(0xFFF07878),
-    warningSurface = Color(0xFF17160F), warningBorder = Color(0xFF4C4229),
-    errorSurface = Color(0xFF1C1313), errorBorder = Color(0xFF573532), selectedSurface = Color(0xFF141D14),
+    background = Color(0xFF0A0C09), surface = Color(0xFF141915), raised = Color(0xFF1B211C),
+    input = Color(0xFF0C100D), line = Color(0xFF39443A), strongLine = Color(0xFF586857),
+    accent = Color(0xFFA3E635), strongAccent = Color(0xFF8BCB25), onAccent = Color(0xFF0A0C09),
+    primaryText = Color(0xFFF1F4EE), secondaryText = Color(0xFFB4BCB1), mutedText = Color(0xFF929C90),
+    success = Color(0xFF4ADE80), warning = Color(0xFFFBBF24), error = Color(0xFFF87171),
+    warningSurface = Color(0xFF1B1A12), warningBorder = Color(0xFF51472B),
+    errorSurface = Color(0xFF1C1313), errorBorder = Color(0xFF573532), selectedSurface = Color(0xFF192018),
 )
 
 private val LightPalette = HyperPalette(
@@ -233,8 +247,11 @@ private val providerCatalog = listOf(
 )
 
 private enum class AppScreen(val title: String) {
-    HOME("Home"), PROVIDERS("Providers"), TERMINAL("Terminal"), JOBS("Jobs"), SETTINGS("Settings"), TOOLS("MCP tools"),
+    HOME("Home"), PROVIDERS("Providers"), TERMINAL("Run"), JOBS("Jobs"), SETTINGS("Settings"), TOOLS("MCP tools"),
+    HELP("Help"), ABOUT("About"), JOB_DETAIL("Job details"),
 }
+
+private val mainScreens = listOf(AppScreen.HOME, AppScreen.PROVIDERS, AppScreen.TERMINAL, AppScreen.JOBS)
 
 private enum class AccessState { UNVERIFIED, CONFIRMED, AUTH_REQUIRED }
 
@@ -242,6 +259,7 @@ private sealed interface ProviderConnectionState {
     val label: String
 
     data object Disconnected : ProviderConnectionState { override val label = "Not connected" }
+    data object Anonymous : ProviderConnectionState { override val label = "Connected anonymously" }
     data object ToolsListed : ProviderConnectionState { override val label = "Tools listed" }
     data object AccessUnverified : ProviderConnectionState { override val label = "Access unverified" }
     data object AuthorizationRequired : ProviderConnectionState { override val label = "Authorization required" }
@@ -256,6 +274,7 @@ private fun providerConnectionState(
 ): ProviderConnectionState = when {
     access == AccessState.AUTH_REQUIRED -> ProviderConnectionState.AuthorizationRequired
     connection == null -> ProviderConnectionState.Disconnected
+    connection.accessToken.isBlank() -> ProviderConnectionState.Anonymous
     access == AccessState.CONFIRMED && executionSupported -> ProviderConnectionState.Ready
     access == AccessState.CONFIRMED -> ProviderConnectionState.AccessConfirmed
     executionSupported -> ProviderConnectionState.AccessUnverified
@@ -299,6 +318,7 @@ internal data class JobRun(
     val state: String,
     val output: String,
     val error: Boolean,
+    val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
 class MainActivity : ComponentActivity() {
@@ -330,6 +350,7 @@ private fun HyperPoolApp(resumeVersion: Int) {
     }
     var rememberConnections by remember { mutableStateOf(preferences.getBoolean("remember_connections", false)) }
     var saveJobHistory by remember { mutableStateOf(preferences.getBoolean("save_job_history", false)) }
+    var showFirstUseNotice by remember { mutableStateOf(!preferences.getBoolean("best_effort_notice_seen", false)) }
     var settingsBusy by remember { mutableStateOf(false) }
     var settingsBusyMessage by remember { mutableStateOf<String?>(null) }
     var settingsMessage by remember { mutableStateOf<String?>(null) }
@@ -354,6 +375,10 @@ private fun HyperPoolApp(resumeVersion: Int) {
     var screen by remember { mutableStateOf(AppScreen.HOME) }
     var settingsReturnScreen by remember { mutableStateOf(AppScreen.HOME) }
     var toolsReturnScreen by remember { mutableStateOf(AppScreen.SETTINGS) }
+    var auxiliaryReturnScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var jobsReturnScreen by remember { mutableStateOf(AppScreen.JOBS) }
+    var selectedJob by remember { mutableStateOf<JobRun?>(null) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val commandDrafts = remember { mutableStateMapOf<String, String>() }
     var connectTarget by remember { mutableStateOf<ProviderInfo?>(null) }
     var runtimeChooser by remember { mutableStateOf<RuntimeChooserState?>(null) }
@@ -396,6 +421,17 @@ private fun HyperPoolApp(resumeVersion: Int) {
             toolProviderId = providerCatalog.firstOrNull { connections[it.id] != null }?.id ?: selectedProvider
         }
         screen = AppScreen.TOOLS
+    }
+
+    fun showAuxiliary(target: AppScreen) {
+        auxiliaryReturnScreen = screen
+        screen = target
+    }
+
+    fun openJobDetails(job: JobRun) {
+        jobsReturnScreen = screen
+        selectedJob = job
+        screen = AppScreen.JOB_DETAIL
     }
 
     fun accessError(providerId: String, error: Throwable): String {
@@ -483,8 +519,13 @@ private fun HyperPoolApp(resumeVersion: Int) {
         }
     }
 
-    BackHandler(enabled = screen == AppScreen.SETTINGS || screen == AppScreen.TOOLS) {
-        screen = if (screen == AppScreen.TOOLS) toolsReturnScreen else settingsReturnScreen
+    BackHandler(enabled = screen in setOf(AppScreen.SETTINGS, AppScreen.TOOLS, AppScreen.HELP, AppScreen.ABOUT, AppScreen.JOB_DETAIL)) {
+        screen = when (screen) {
+            AppScreen.TOOLS -> toolsReturnScreen
+            AppScreen.JOB_DETAIL -> jobsReturnScreen
+            AppScreen.SETTINGS -> settingsReturnScreen
+            else -> auxiliaryReturnScreen
+        }
     }
 
     fun addJob(provider: String, text: String, status: String, output: String, failed: Boolean) {
@@ -573,6 +614,57 @@ private fun HyperPoolApp(resumeVersion: Int) {
                 settingsMessage = if (enabled) "Job history is saved only on this device." else "Saved job history was removed from this device."
             } catch (error: Exception) {
                 settingsMessage = error.message ?: "Could not update job history storage."
+            } finally {
+                settingsBusy = false
+                settingsBusyMessage = null
+            }
+        }
+    }
+
+    fun selectProvider(id: String) {
+        if (providerCatalog.none { it.id == id }) return
+        selectedProvider = id
+        runStatus = null
+        runOutput = ""
+        runError = null
+        if (id == "colab") connections[id]?.let(::validateColabAccess)
+    }
+
+    fun clearLocalData() {
+        if (settingsBusy) return
+        settingsBusy = true
+        settingsBusyMessage = "Removing saved connections and job history…"
+        settingsMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    credentialVault.clear()
+                    jobHistoryStore.clear()
+                }
+                connections.clear()
+                savedConnectionDrafts.clear()
+                accessStates.clear()
+                colabSessions.clear()
+                pendingRuntimeRequestIds.clear()
+                jobs.clear()
+                runStatus = null
+                runOutput = ""
+                runError = null
+                toolOutput = ""
+                toolError = null
+                selectedToolName = null
+                toolArguments = "{}"
+                runtimeChooser = null
+                connectTarget = null
+                rememberConnections = false
+                saveJobHistory = false
+                preferences.edit()
+                    .putBoolean("remember_connections", false)
+                    .putBoolean("save_job_history", false)
+                    .apply()
+                settingsMessage = "Saved connections and job history were removed from this device."
+            } catch (error: Exception) {
+                settingsMessage = error.message ?: "Could not clear all local data."
             } finally {
                 settingsBusy = false
                 settingsBusyMessage = null
@@ -770,159 +862,205 @@ private fun HyperPoolApp(resumeVersion: Int) {
         CompositionLocalProvider(
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = FontFamily.SansSerif),
         ) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = Ink,
-                bottomBar = {
-                    NavigationBar(containerColor = Panel, contentColor = SecondaryText) {
-                        listOf(AppScreen.HOME, AppScreen.PROVIDERS, AppScreen.TERMINAL, AppScreen.JOBS).forEach { destination ->
-                            val icon = when (destination) {
-                                AppScreen.HOME -> Icons.Outlined.Home
-                                AppScreen.PROVIDERS -> Icons.Outlined.CloudQueue
-                                AppScreen.TERMINAL -> Icons.Outlined.Code
-                                AppScreen.JOBS -> Icons.Outlined.History
-                                AppScreen.SETTINGS -> Icons.Outlined.Settings
-                                AppScreen.TOOLS -> Icons.Outlined.Code
-                            }
-                            NavigationBarItem(
-                                selected = screen == destination,
-                                onClick = { screen = destination },
-                                icon = { Icon(icon, contentDescription = destination.title) },
-                                label = { Text(destination.title, fontSize = 11.sp) },
-                            )
-                        }
-                    }
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = screen !in setOf(AppScreen.SETTINGS, AppScreen.TOOLS, AppScreen.HELP, AppScreen.ABOUT, AppScreen.JOB_DETAIL),
+                drawerContent = {
+                    AppDrawer(
+                        selectedProvider = selectedProviderInfo,
+                        connections = connections,
+                        accessStates = accessStates,
+                        screen = screen,
+                        version = appVersionLabel(activityContext),
+                        onSelectProvider = { selectProvider(it); scope.launch { drawerState.close() } },
+                        onOpenTools = { scope.launch { drawerState.close() }; toolProviderId = selectedProvider; showTools() },
+                        onOpenSettings = { scope.launch { drawerState.close() }; showSettings() },
+                        onOpenHelp = { scope.launch { drawerState.close() }; showAuxiliary(AppScreen.HELP) },
+                        onOpenAbout = { scope.launch { drawerState.close() }; showAuxiliary(AppScreen.ABOUT) },
+                    )
                 },
-            ) { insets ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(insets),
-                    color = Ink,
-                ) {
-                    when (screen) {
-                        AppScreen.HOME -> HomeScreen(
-                            selected = selectedProviderInfo,
-                            selectedConnection = selectedConnection,
-                            connectionState = providerConnectionState(
-                                selectedConnection,
-                                accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
-                                selectedCommandTool != null,
-                            ),
-                            linkedCount = connections.size,
-                            latestJobs = jobs.take(2),
-                            onOpenSettings = { showSettings() },
-                            onOpenTerminal = { screen = AppScreen.TERMINAL },
-                        )
-                        AppScreen.PROVIDERS -> ProvidersScreen(
-                            selectedId = selectedProvider,
-                            connections = connections,
-                            accessStates = accessStates,
-                            onOpenSettings = { showSettings() },
-                            onSelect = { id ->
-                                selectedProvider = id
-                                runStatus = null
-                                runOutput = ""
-                                runError = null
-                                if (id == "colab") connections[id]?.let(::validateColabAccess)
+            ) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Ink,
+                    topBar = {
+                        AppTopBar(
+                            screen = screen,
+                            provider = if (screen == AppScreen.TOOLS) providerCatalog.firstOrNull { it.id == toolProviderId } ?: selectedProviderInfo else selectedProviderInfo,
+                            connectionState = run {
+                                val chromeId = if (screen == AppScreen.TOOLS) toolProviderId else selectedProvider
+                                val chromeConnection = connections[chromeId]
+                                providerConnectionState(chromeConnection, accessStates[chromeId] ?: AccessState.UNVERIFIED, chromeConnection?.let(McpClient::commandTool) != null)
                             },
-                            onConnect = { connectTarget = it },
-                        )
-                        AppScreen.TERMINAL -> TerminalScreen(
-                            provider = selectedProviderInfo,
-                            connection = selectedConnection,
-                            commandTool = selectedCommandTool,
-                            isColabCode = isColabCode,
-                            command = command,
-                            onCommandChange = { commandDrafts[selectedProvider] = it },
-                            running = running,
-                            runStatus = runStatus,
-                            runError = runError,
-                            runOutput = runOutput,
-                            accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
-                            onOpenSettings = { showSettings() },
-                            onOpenProviders = { screen = AppScreen.PROVIDERS },
-                            onOpenTools = { toolProviderId = selectedProvider; showTools() },
-                            onManageAccess = {
-                                retryAfterColabAuth = isColabCode
-                                connectTarget = selectedProviderInfo
-                            },
-                            onRun = {
-                                val connection = selectedConnection
-                                if (connection == null) {
-                                    runError = "Connect an MCP server from Providers to continue."
-                                    runStatus = "Not submitted"
-                                } else if (accessStates[selectedProvider] == AccessState.AUTH_REQUIRED || (isColabCode && connection.accessToken.isBlank())) {
-                                    retryAfterColabAuth = isColabCode
-                                    connectTarget = selectedProviderInfo
-                                } else if (command.isBlank()) {
-                                    runError = if (isColabCode) "Enter Python code first." else "Enter a command first."
-                                    runStatus = "Not submitted"
-                                } else if (isColabCode) {
-                                    openRuntimeChooser(connection)
-                                } else {
-                                    startShellRun(connection)
+                            onMenu = { scope.launch { drawerState.open() } },
+                            onBack = {
+                                screen = when (screen) {
+                                    AppScreen.TOOLS -> toolsReturnScreen
+                                    AppScreen.JOB_DETAIL -> jobsReturnScreen
+                                    AppScreen.SETTINGS -> settingsReturnScreen
+                                    else -> auxiliaryReturnScreen
                                 }
                             },
                         )
-                        AppScreen.JOBS -> JobsScreen(
-                            jobs = jobs,
-                            historySaved = saveJobHistory,
-                            onOpenSettings = { showSettings() },
-                            onOpenTerminal = { screen = AppScreen.TERMINAL },
-                        )
-                        AppScreen.SETTINGS -> SettingsScreen(
-                            themeMode = themeMode,
-                            accentMode = accentMode,
-                            rememberConnections = rememberConnections,
-                            saveJobHistory = saveJobHistory,
-                            busy = settingsBusy,
-                            busyMessage = settingsBusyMessage,
-                            message = settingsMessage,
-                            onBack = { screen = settingsReturnScreen },
-                            onOpenTools = { showTools() },
-                            onThemeChange = { value ->
-                                themeMode = value
-                                preferences.edit().putString("theme", value.name).apply()
-                            },
-                            onAccentChange = { value ->
-                                accentMode = value
-                                preferences.edit().putString("accent", value.name).apply()
-                            },
-                            onRememberConnectionsChange = ::setRememberConnections,
-                            onSaveJobHistoryChange = ::setSaveJobHistory,
-                        )
-                        AppScreen.TOOLS -> ToolsScreen(
-                            providers = providerCatalog,
-                            connections = connections,
-                            accessStates = accessStates,
-                            selectedProviderId = toolProviderId,
-                            selectedToolName = selectedToolName,
-                            arguments = toolArguments,
-                            running = toolRunning,
-                            output = toolOutput,
-                            error = toolError,
-                            onOpenSettings = { showSettings() },
-                            onBack = { screen = toolsReturnScreen },
-                            onProviderSelected = { id ->
-                                toolProviderId = id
-                                selectedToolName = null
-                                toolArguments = "{}"
-                                toolOutput = ""
-                                toolError = null
-                            },
-                            onSelectTool = { tool ->
-                                selectedToolName = tool.name
-                                toolArguments = argumentTemplate(tool)
-                                toolOutput = ""
-                                toolError = null
-                            },
-                            onArgumentsChange = { toolArguments = it; toolError = null },
-                            onInvoke = { connection, provider, tool ->
-                                invokeMcpTool(connection, provider, tool, toolArguments)
-                            },
-                            onManageProvider = { connectTarget = it },
-                        )
+                    },
+                    bottomBar = {
+                        if (screen in mainScreens) {
+                            NavigationBar(containerColor = Panel, contentColor = SecondaryText) {
+                                mainScreens.forEach { destination ->
+                                    val icon = when (destination) {
+                                        AppScreen.HOME -> Icons.Outlined.Home
+                                        AppScreen.PROVIDERS -> Icons.Outlined.CloudQueue
+                                        AppScreen.TERMINAL -> Icons.Outlined.Code
+                                        else -> Icons.Outlined.History
+                                    }
+                                    NavigationBarItem(
+                                        selected = screen == destination,
+                                        onClick = { screen = destination },
+                                        icon = { Icon(icon, contentDescription = destination.title) },
+                                        label = { Text(destination.title, fontSize = 11.sp) },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                ) { insets ->
+                    Surface(modifier = Modifier.fillMaxSize().padding(insets), color = Ink) {
+                        when (screen) {
+                            AppScreen.HOME -> HomeScreen(
+                                selectedProviderId = selectedProvider,
+                                connections = connections,
+                                accessStates = accessStates,
+                                latestJobs = jobs.take(2),
+                                showBestEffortNotice = showFirstUseNotice,
+                                onDismissNotice = {
+                                    showFirstUseNotice = false
+                                    preferences.edit().putBoolean("best_effort_notice_seen", true).apply()
+                                },
+                                onOpenHelp = { showAuxiliary(AppScreen.HELP) },
+                                onSelectProvider = ::selectProvider,
+                                onOpenRun = { screen = AppScreen.TERMINAL },
+                                onOpenTools = { id -> toolProviderId = id; showTools() },
+                                onOpenJobs = { screen = AppScreen.JOBS },
+                                onOpenJob = ::openJobDetails,
+                                onOpenProviders = { screen = AppScreen.PROVIDERS },
+                            )
+                            AppScreen.PROVIDERS -> ProvidersScreen(
+                                selectedId = selectedProvider,
+                                connections = connections,
+                                accessStates = accessStates,
+                                onSelect = ::selectProvider,
+                                onConnect = { selectProvider(it.id); connectTarget = it },
+                            )
+                            AppScreen.TERMINAL -> TerminalScreen(
+                                provider = selectedProviderInfo,
+                                connection = selectedConnection,
+                                commandTool = selectedCommandTool,
+                                isColabCode = isColabCode,
+                                command = command,
+                                onCommandChange = { commandDrafts[selectedProvider] = it },
+                                running = running,
+                                runStatus = runStatus,
+                                runError = runError,
+                                runOutput = runOutput,
+                                accessState = accessStates[selectedProvider] ?: AccessState.UNVERIFIED,
+                                onOpenProviders = { screen = AppScreen.PROVIDERS },
+                                onOpenTools = { toolProviderId = selectedProvider; showTools() },
+                                onManageAccess = {
+                                    retryAfterColabAuth = isColabCode
+                                    connectTarget = selectedProviderInfo
+                                },
+                                onRun = {
+                                    val connection = selectedConnection
+                                    if (connection == null) {
+                                        runError = "Connect an MCP server from Providers to continue."
+                                        runStatus = "Not submitted"
+                                    } else if (accessStates[selectedProvider] == AccessState.AUTH_REQUIRED || (isColabCode && connection.accessToken.isBlank())) {
+                                        retryAfterColabAuth = isColabCode
+                                        connectTarget = selectedProviderInfo
+                                    } else if (command.isBlank()) {
+                                        runError = if (isColabCode) "Enter Python code first." else "Enter a command first."
+                                        runStatus = "Not submitted"
+                                    } else if (isColabCode) {
+                                        openRuntimeChooser(connection)
+                                    } else {
+                                        startShellRun(connection)
+                                    }
+                                },
+                            )
+                            AppScreen.JOBS -> JobsScreen(
+                                jobs = jobs,
+                                historySaved = saveJobHistory,
+                                onOpenSettings = { showSettings() },
+                                onOpenTerminal = { screen = AppScreen.TERMINAL },
+                                onOpenJob = ::openJobDetails,
+                            )
+                            AppScreen.SETTINGS -> SettingsScreen(
+                                themeMode = themeMode,
+                                accentMode = accentMode,
+                                rememberConnections = rememberConnections,
+                                saveJobHistory = saveJobHistory,
+                                busy = settingsBusy,
+                                busyMessage = settingsBusyMessage,
+                                message = settingsMessage,
+                                onOpenAbout = { showAuxiliary(AppScreen.ABOUT) },
+                                onOpenTools = { showTools() },
+                                onThemeChange = { value ->
+                                    themeMode = value
+                                    preferences.edit().putString("theme", value.name).apply()
+                                },
+                                onAccentChange = { value ->
+                                    accentMode = value
+                                    preferences.edit().putString("accent", value.name).apply()
+                                },
+                                onRememberConnectionsChange = ::setRememberConnections,
+                                onSaveJobHistoryChange = ::setSaveJobHistory,
+                                onClearLocalData = ::clearLocalData,
+                            )
+                            AppScreen.TOOLS -> ToolsScreen(
+                                providers = providerCatalog,
+                                connections = connections,
+                                accessStates = accessStates,
+                                selectedProviderId = toolProviderId,
+                                selectedToolName = selectedToolName,
+                                arguments = toolArguments,
+                                running = toolRunning,
+                                output = toolOutput,
+                                error = toolError,
+                                onOpenProviders = { screen = AppScreen.PROVIDERS },
+                                onProviderSelected = { id ->
+                                    toolProviderId = id
+                                    selectedToolName = null
+                                    toolArguments = "{}"
+                                    toolOutput = ""
+                                    toolError = null
+                                },
+                                onSelectTool = { tool ->
+                                    selectedToolName = tool.name
+                                    toolArguments = argumentTemplate(tool)
+                                    toolOutput = ""
+                                    toolError = null
+                                },
+                                onArgumentsChange = { toolArguments = it; toolError = null },
+                                onInvoke = { connection, provider, tool -> invokeMcpTool(connection, provider, tool, toolArguments) },
+                                onManageProvider = { connectTarget = it },
+                            )
+                            AppScreen.HELP -> HelpScreen(
+                                onOpenProviders = { screen = AppScreen.PROVIDERS },
+                                onOpenTools = { toolProviderId = selectedProvider; showTools() },
+                            )
+                            AppScreen.ABOUT -> AboutScreen(version = appVersionLabel(activityContext))
+                            AppScreen.JOB_DETAIL -> selectedJob?.let { job ->
+                                JobDetailScreen(
+                                    job = job,
+                                    onUseInRun = {
+                                        val providerId = providerCatalog.firstOrNull { it.name == job.provider }?.id ?: selectedProvider
+                                        selectProvider(providerId)
+                                        commandDrafts[providerId] = job.command
+                                        screen = AppScreen.TERMINAL
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -996,65 +1134,237 @@ private fun HyperPoolApp(resumeVersion: Int) {
     }
 }
 
+private fun appVersionLabel(context: Context): String = runCatching {
+    @Suppress("DEPRECATION")
+    val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+    "${packageInfo.versionName ?: "Unknown"} · build ${if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()}"
+}.getOrDefault("Version unavailable")
+
+@Composable
+private fun AppTopBar(
+    screen: AppScreen,
+    provider: ProviderInfo,
+    connectionState: ProviderConnectionState,
+    onMenu: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Surface(color = Panel, tonalElevation = 0.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = if (screen in mainScreens) onMenu else onBack, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    if (screen in mainScreens) Icons.Outlined.Menu else Icons.Outlined.ArrowBack,
+                    contentDescription = if (screen in mainScreens) "Open navigation menu" else "Back",
+                    tint = SecondaryText,
+                )
+            }
+            Text(screen.title, color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (screen in mainScreens) {
+                StatusPill(
+                    label = "${provider.name} · ${connectionState.label}",
+                    positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
+                    error = connectionState is ProviderConnectionState.AuthorizationRequired,
+                    modifier = Modifier.padding(end = 8.dp).widthIn(max = 170.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppDrawer(
+    selectedProvider: ProviderInfo,
+    connections: Map<String, McpConnection>,
+    accessStates: Map<String, AccessState>,
+    screen: AppScreen,
+    version: String,
+    onSelectProvider: (String) -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    var providerExpanded by remember { mutableStateOf(false) }
+    ModalDrawerSheet(drawerContainerColor = Panel) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                Image(painterResource(R.drawable.hyperpool_logo), contentDescription = "HyperPool logo", modifier = Modifier.size(40.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("HyperPool", color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Compute control", color = MutedText, fontSize = 11.sp)
+                }
+            }
+            HorizontalDivider(color = Line)
+            Eyebrow("CURRENT PROVIDER")
+            Box {
+                OutlinedButton(
+                    onClick = { providerExpanded = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    border = BorderStroke(1.dp, Line),
+                ) {
+                    ProviderMark(selectedProvider, selected = false, size = 30)
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                        Text(selectedProvider.name, color = PrimaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (connections[selectedProvider.id] == null) "Not connected" else "${connections[selectedProvider.id]?.tools?.size ?: 0} tools connected", color = SecondaryText, fontSize = 10.sp)
+                    }
+                    Icon(Icons.Outlined.ExpandMore, contentDescription = "Choose provider", tint = SecondaryText)
+                }
+                DropdownMenu(expanded = providerExpanded, onDismissRequest = { providerExpanded = false }) {
+                    providerCatalog.forEach { provider ->
+                        val connection = connections[provider.id]
+                        val state = providerConnectionState(connection, accessStates[provider.id] ?: AccessState.UNVERIFIED, connection?.let(McpClient::commandTool) != null)
+                        DropdownMenuItem(
+                            text = { Text("${provider.name} · ${if (connection == null) "Not connected" else state.label}") },
+                            onClick = { providerExpanded = false; onSelectProvider(provider.id) },
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = Line, modifier = Modifier.padding(vertical = 4.dp))
+            DrawerAction("MCP tools", Icons.Outlined.Code, selected = screen == AppScreen.TOOLS, onClick = onOpenTools)
+            DrawerAction("Settings", Icons.Outlined.Settings, selected = screen == AppScreen.SETTINGS, onClick = onOpenSettings)
+            DrawerAction("Help & report a bug", Icons.Outlined.HelpOutline, selected = screen == AppScreen.HELP, onClick = onOpenHelp)
+            DrawerAction("About", Icons.Outlined.Info, selected = screen == AppScreen.ABOUT, onClick = onOpenAbout)
+            Spacer(Modifier.height(4.dp))
+            Text(version, color = MutedText, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(label, fontSize = 13.sp) },
+        icon = { Icon(icon, contentDescription = null) },
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp),
+    )
+}
+
 @Composable
 private fun HomeScreen(
-    selected: ProviderInfo,
-    selectedConnection: McpConnection?,
-    connectionState: ProviderConnectionState,
-    linkedCount: Int,
+    selectedProviderId: String,
+    connections: Map<String, McpConnection>,
+    accessStates: Map<String, AccessState>,
     latestJobs: List<JobRun>,
-    onOpenSettings: () -> Unit,
-    onOpenTerminal: () -> Unit,
+    showBestEffortNotice: Boolean,
+    onDismissNotice: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onSelectProvider: (String) -> Unit,
+    onOpenRun: () -> Unit,
+    onOpenTools: (String) -> Unit,
+    onOpenJobs: () -> Unit,
+    onOpenJob: (JobRun) -> Unit,
+    onOpenProviders: () -> Unit,
 ) {
+    val connected = providerCatalog.filter { connections[it.id] != null }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Compute overview", color = PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("$linkedCount linked", color = SecondaryText, fontSize = 12.sp)
+            Text("${connected.size} connected", color = SecondaryText, fontSize = 12.sp)
         }
-        AvailabilityCard()
-        CardShell {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Eyebrow("CURRENT PROVIDER")
-                        Spacer(Modifier.height(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ProviderMark(selected, selected = false, size = 28)
-                        Text(selected.name, color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    }
-                    StatusPill(
-                    label = connectionState.label,
-                    positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
-                    )
+        if (showBestEffortNotice) AvailabilityCard(onDismiss = onDismissNotice, onHelp = onOpenHelp)
+        if (connected.isEmpty()) {
+            CardShell(color = Raised) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Connect your first provider", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Add a trusted MCP endpoint to inspect its tools and see what it can run.", color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp)
+                    ButtonPrimary("Browse providers", onOpenProviders, Modifier.fillMaxWidth())
                 }
-                Text(
-                    selectedConnection?.let { "${it.tools.size} MCP tools listed · ${connectionState.label.lowercase()}." }
-                        ?: "Connect a provider to inspect its tools and capabilities.",
-                    color = SecondaryText,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                )
-                ButtonPrimary("Open terminal", onOpenTerminal, Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Connected", color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("${connected.size} provider${if (connected.size == 1) "" else "s"}", color = MutedText, fontSize = 12.sp)
+            }
+            connected.forEach { provider ->
+                val connection = connections.getValue(provider.id)
+                val executionSupported = McpClient.commandTool(connection) != null
+                val connectionState = providerConnectionState(connection, accessStates[provider.id] ?: AccessState.UNVERIFIED, executionSupported)
+                CardShell(color = if (provider.id == selectedProviderId) activePalette.selectedSurface else Panel) {
+                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ProviderMark(provider, provider.id == selectedProviderId, 38)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(provider.name, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("${connection.tools.size} MCP tools · ${connectionState.label}", color = if (connectionState is ProviderConnectionState.AuthorizationRequired) ErrorColor else SecondaryText, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            StatusPill(
+                                label = connectionState.label,
+                                positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
+                                error = connectionState is ProviderConnectionState.AuthorizationRequired,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ButtonPrimary(
+                                if (executionSupported) "Run" else "Open tools",
+                                {
+                                    onSelectProvider(provider.id)
+                                    if (executionSupported) onOpenRun() else onOpenTools(provider.id)
+                                },
+                                Modifier.weight(1f),
+                            )
+                            ButtonSecondary("Manage", { onSelectProvider(provider.id); onOpenProviders() }, Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recent runs", color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (latestJobs.isEmpty()) "None yet" else "Latest ${latestJobs.size}", color = MutedText, fontSize = 12.sp)
+            TextButtonLike("See all", onOpenJobs)
         }
         if (latestJobs.isEmpty()) {
             CardShell(color = Raised) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("No runs yet", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Completed and failed provider calls will appear here.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                    Text("Provider calls and their output will appear here.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
-        } else {
-            latestJobs.forEach { JobCard(it, compact = true) }
+        } else latestJobs.forEach { job -> JobCard(job, compact = true, onClick = { onOpenJob(job) }) }
+    }
+}
+
+@Composable
+private fun TextButtonLike(label: String, onClick: () -> Unit) {
+    Text(label, color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button, onClick = onClick).padding(8.dp))
+}
+
+@Composable
+private fun AvailabilityCard(onDismiss: (() -> Unit)? = null, onHelp: (() -> Unit)? = null, compact: Boolean = false) {
+    CardShell(border = BorderStroke(1.dp, activePalette.warningBorder), color = activePalette.warningSurface) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.Info, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("Free compute is best effort", color = Warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        if (compact) "Quotas and GPU access can change. Unknown means the provider does not expose live status."
+                        else "Quotas and GPU access can change. HyperPool only shows availability when the provider confirms it.",
+                        color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp,
+                    )
+                }
+            }
+            if (onDismiss != null || onHelp != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    onDismiss?.let { ButtonSecondary("Got it", it, Modifier.weight(1f)) }
+                    onHelp?.let { ButtonSecondary("Why this changes", it, Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -1064,37 +1374,47 @@ private fun ProvidersScreen(
     selectedId: String,
     connections: Map<String, McpConnection>,
     accessStates: Map<String, AccessState>,
-    onOpenSettings: () -> Unit,
     onSelect: (String) -> Unit,
     onConnect: (ProviderInfo) -> Unit,
 ) {
+    val connected = providerCatalog.filter { connections[it.id] != null }
+    val available = providerCatalog.filter { connections[it.id] == null }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BrandHeader(onAction = onOpenSettings)
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Providers", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Choose a provider, then inspect its MCP tools.", color = SecondaryText, fontSize = 13.sp)
+                Text("Connect a trusted MCP endpoint, then inspect its tools.", color = SecondaryText, fontSize = 13.sp)
             }
             Text("${providerCatalog.size}", color = MutedText, fontSize = 13.sp)
         }
-        providerCatalog.forEach { provider ->
+        if (connected.isNotEmpty()) {
+            Eyebrow("CONNECTED · ${connected.size}")
+            connected.forEach { provider ->
+                val connection = connections[provider.id]
+                ProviderCard(
+                    provider = provider,
+                    selected = selectedId == provider.id,
+                    connection = connection,
+                    connectionState = providerConnectionState(connection, accessStates[provider.id] ?: AccessState.UNVERIFIED, connection?.let(McpClient::commandTool) != null),
+                    onSelect = { onSelect(provider.id) },
+                    onConnect = { onConnect(provider) },
+                )
+            }
+        }
+        Eyebrow("AVAILABLE · ${available.size}")
+        available.forEach { provider ->
             ProviderCard(
                 provider = provider,
                 selected = selectedId == provider.id,
-                connection = connections[provider.id],
-                connectionState = providerConnectionState(
-                    connections[provider.id],
-                    accessStates[provider.id] ?: AccessState.UNVERIFIED,
-                    connections[provider.id]?.let(McpClient::commandTool) != null,
-                ),
+                connection = null,
+                connectionState = ProviderConnectionState.Disconnected,
                 onSelect = { onSelect(provider.id) },
                 onConnect = { onConnect(provider) },
             )
         }
-        AvailabilityCard(compact = true)
     }
 }
 
@@ -1111,7 +1431,6 @@ private fun TerminalScreen(
     runError: String?,
     runOutput: String,
     accessState: AccessState,
-    onOpenSettings: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenTools: () -> Unit,
     onManageAccess: () -> Unit,
@@ -1124,46 +1443,33 @@ private fun TerminalScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BrandHeader(onAction = onOpenSettings)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(if (commandTool == null) "Provider workspace" else "Terminal", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    when {
-                        connection == null -> "Connect a provider to get started."
-                        commandTool == null -> "Browse and call the MCP tools this provider offers."
-                        isColabCode -> "Write Python and run it in a Colab runtime."
-                        else -> "Write a command and see the provider output."
-                    },
-                    color = SecondaryText,
-                    fontSize = 13.sp,
-                )
-            }
-            StatusPill(
-                label = connectionState.label,
-                positive = connectionState is ProviderConnectionState.Ready || connectionState is ProviderConnectionState.AccessConfirmed,
-            )
-        }
-        CardShell(modifier = Modifier.clickable(role = Role.Button, onClick = onOpenProviders)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ProviderMark(provider, selected = executionSupported, size = 36)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(provider.name, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        when {
-                            connection == null -> "Not connected · tap to choose or connect"
-                            commandTool == null -> "${connectionState.label} · no command tool"
-                            isColabCode -> "Tool found · Python execution via execute_code"
-                            else -> "Tool found · ${commandTool.name}"
-                        },
-                        color = if (executionSupported) SecondaryText else Warning,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        Text(
+            when {
+                connection == null -> "Connect a provider to run code or browse its tools."
+                commandTool == null -> "This provider exposes MCP tools but no supported command runner."
+                isColabCode -> "Run Python in a Colab runtime you choose."
+                else -> "Send a command to ${provider.name}."
+            },
+            color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp,
+        )
+        if (connection != null) {
+            CardShell(modifier = Modifier.clickable(role = Role.Button, onClick = onOpenProviders)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProviderMark(provider, selected = executionSupported, size = 36)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(provider.name, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                commandTool == null -> "${connection.tools.size} tools · no command runner"
+                                isColabCode -> "Python execution via execute_code"
+                                else -> "Command tool · ${commandTool.name}"
+                            },
+                            color = SecondaryText, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text("Change", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text("Change", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (commandTool != null) {
@@ -1180,16 +1486,8 @@ private fun TerminalScreen(
                         modifier = Modifier.fillMaxWidth().height(if (isColabCode) 196.dp else 150.dp),
                         enabled = !authorizationRequired,
                         textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp),
-                        placeholder = {
-                            Text(
-                                if (isColabCode) "print(\"Hello from Colab\")\n2 + 2" else "python train.py --epochs 10",
-                                color = MutedText,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                            )
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = inputColors(),
+                        placeholder = { Text(if (isColabCode) "print(\"Hello from Colab\")\n2 + 2" else "python train.py --epochs 10", color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 14.sp) },
+                        shape = RoundedCornerShape(12.dp), colors = inputColors(),
                     )
                     Spacer(Modifier.height(10.dp))
                     Button(
@@ -1197,89 +1495,76 @@ private fun TerminalScreen(
                         enabled = !running && connection != null && (authorizationRequired || command.isNotBlank()),
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LimeStrong,
-                            contentColor = OnAccent,
-                            disabledContainerColor = Raised,
-                            disabledContentColor = MutedText,
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = OnAccent, disabledContainerColor = Raised, disabledContentColor = MutedText),
                     ) {
                         if (running) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Lime, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(
-                            if (running) runStatus ?: "Working…"
-                            else if (authorizationRequired) "Authorize to run"
-                            else if (isColabCode) "Run Python" else "Run command",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                        )
+                        Text(if (running) runStatus ?: "Working…" else if (authorizationRequired) "Authorize to run" else if (isColabCode) "Run Python" else "Run command", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         when {
-                            connection == null -> "Connect an MCP server from Providers to continue."
-                            authorizationRequired -> "Update provider credentials to unlock the editor and run code."
+                            authorizationRequired -> "Update provider credentials to unlock execution."
                             command.isBlank() -> if (isColabCode) "Enter Python code to enable execution." else "Enter a command to enable execution."
-                            isColabCode -> "Run opens a runtime picker. Existing runtimes are reused; creating a runtime can use Colab quota."
+                            isColabCode -> "Run opens a runtime picker. Creating a runtime can use Colab quota."
                             else -> "Submits this text to ${commandTool.name} on ${provider.name}."
                         },
-                        color = MutedText,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        color = MutedText, fontSize = 12.sp, lineHeight = 17.sp,
                     )
                 }
             }
+        } else if (connection == null) {
+            EmptyPanel("No provider connected", "Choose a provider and connect its MCP endpoint to get started.", onOpenProviders, "Choose a provider")
         } else {
-            CardShell {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (connection == null) "No provider connected" else "MCP tools are available",
-                        color = PrimaryText,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        if (connection == null) "Choose a provider and connect its MCP endpoint to start working."
-                        else "${connection.tools.size} tools are available from ${provider.name}. This provider does not expose a supported command runner.",
-                        color = SecondaryText,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                    )
-                    ButtonPrimary(
-                        if (connection == null) "Choose a provider" else "Open MCP tool console",
-                        if (connection == null) onOpenProviders else onOpenTools,
-                        Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            EmptyPanel("MCP tools are available", "${connection.tools.size} tools are available from ${provider.name}. Browse the list to find an action.", onOpenTools, "Open MCP tools")
         }
-        if (connectionState is ProviderConnectionState.AuthorizationRequired) {
-            ButtonSecondary("Manage ${provider.name} access", onManageAccess, Modifier.fillMaxWidth())
-        }
+        if (authorizationRequired) ButtonSecondary("Manage ${provider.name} access", onManageAccess, Modifier.fillMaxWidth())
         if (runStatus != null) StatusLine(runStatus, runError != null)
-        if (commandTool != null && (runError != null || runOutput.isNotBlank())) {
-            OutputPanel(status = runStatus, error = runError, output = runOutput, toolName = commandTool?.name)
-        }
+        if (commandTool != null && (runError != null || runOutput.isNotBlank())) OutputPanel(runStatus, runError, runOutput, commandTool.name)
     }
 }
 
 @Composable
-private fun JobsScreen(jobs: List<JobRun>, historySaved: Boolean, onOpenSettings: () -> Unit, onOpenTerminal: () -> Unit) {
+private fun JobsScreen(
+    jobs: List<JobRun>,
+    historySaved: Boolean,
+    onOpenSettings: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onOpenJob: (JobRun) -> Unit,
+) {
+    var filter by remember { mutableStateOf("All") }
+    val visible = when (filter) {
+        "Completed" -> jobs.filterNot { it.error }
+        "Failed" -> jobs.filter { it.error }
+        else -> jobs
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BrandHeader(onAction = onOpenSettings)
-        Text("Jobs", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(if (historySaved) "Saved locally on this device." else "Execution attempts from this app session.", color = SecondaryText, fontSize = 13.sp)
-        if (jobs.isEmpty()) {
-            EmptyPanel("No runs yet", "A run appears here after a provider tool is called.", onOpenTerminal, "Open terminal")
-        } else {
-            jobs.forEach { JobCard(it, compact = false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All", "Completed", "Failed").forEach { option ->
+                if (filter == option) ButtonPrimary(option, { filter = option }, Modifier.weight(1f))
+                else ButtonSecondary(option, { filter = option }, Modifier.weight(1f))
+            }
         }
-        InfoPanel(if (historySaved) "The latest 100 job records are stored locally. Output is encrypted with Android Keystore; provider and command metadata remains in SQLite. Provider jobs still cannot be resumed after the app closes." else "Turn on Save job history in Settings to keep encrypted output records after the app closes.")
+        if (visible.isEmpty()) {
+            EmptyPanel("No ${if (filter == "All") "runs" else filter.lowercase() + " runs"} yet", "A provider call appears here after you run a command or use an MCP tool.", onOpenTerminal, "Open Run")
+        } else visible.forEach { job -> JobCard(job, compact = false, onClick = { onOpenJob(job) }) }
+        if (historySaved) {
+            InfoPanel("The latest 100 job records are stored on this device. Output is encrypted with Android Keystore; provider and command metadata stays in SQLite.")
+        } else {
+            CardShell(color = Raised) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("History is session only", color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Turn on saved history to keep encrypted output after the app closes.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                    ButtonSecondary("Open privacy settings", onOpenSettings, Modifier.fillMaxWidth())
+                }
+            }
+        }
     }
 }
 
@@ -1292,116 +1577,52 @@ private fun SettingsScreen(
     busy: Boolean,
     busyMessage: String?,
     message: String?,
-    onBack: () -> Unit,
+    onOpenAbout: () -> Unit,
     onOpenTools: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onAccentChange: (AccentMode) -> Unit,
     onRememberConnectionsChange: (Boolean) -> Unit,
     onSaveJobHistoryChange: (Boolean) -> Unit,
+    onClearLocalData: () -> Unit,
 ) {
-    val uriHandler = LocalUriHandler.current
-    val context = LocalContext.current
-    val appVersion = remember(context) {
-        runCatching {
-            @Suppress("DEPRECATION")
-            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            "${packageInfo.versionName ?: "Unknown"} · build ${if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()}"
-        }.getOrDefault("Version unavailable")
-    }
     var developerExpanded by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BrandHeader(onAction = onBack, isBack = true)
-        Text("Settings", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Set how HyperPool looks and what it keeps on this device.", color = SecondaryText, fontSize = 13.sp)
-
+        Text("Choose how HyperPool looks and what it keeps on this device.", color = SecondaryText, fontSize = 13.sp)
         CardShell {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Eyebrow("APPEARANCE")
-                PreferenceDropdown(
-                    label = "Theme",
-                    value = themeMode.title,
-                    options = ThemeMode.entries.map { it.title },
-                    onSelected = { title -> ThemeMode.entries.firstOrNull { it.title == title }?.let(onThemeChange) },
-                )
-                PreferenceDropdown(
-                    label = "Accent color",
-                    value = accentMode.title,
-                    options = AccentMode.entries.map { it.title },
-                    onSelected = { title -> AccentMode.entries.firstOrNull { it.title == title }?.let(onAccentChange) },
-                )
+                PreferenceDropdown("Theme", themeMode.title, ThemeMode.entries.map { it.title }) { title -> ThemeMode.entries.firstOrNull { it.title == title }?.let(onThemeChange) }
+                PreferenceDropdown("Accent color", accentMode.title, AccentMode.entries.map { it.title }) { title -> AccentMode.entries.firstOrNull { it.title == title }?.let(onAccentChange) }
             }
         }
-
-        CardShell {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Eyebrow("LANGUAGE")
-                Text("English", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Only English text is included in this build. A language picker will be useful once translated strings are available.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
-            }
-        }
-
         CardShell {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Eyebrow("PRIVACY & DATA")
-                PreferenceSwitch(
-                    title = "Remember provider connections",
-                    detail = "Encrypt endpoints and bearer tokens with Android Keystore. HyperPool reconnects on the next launch.",
-                    checked = rememberConnections,
-                    enabled = !busy,
-                    onCheckedChange = onRememberConnectionsChange,
-                )
-                PreferenceSwitch(
-                    title = "Save job history",
-                    detail = "Keep the latest 100 call records locally. Job output is encrypted with Android Keystore.",
-                    checked = saveJobHistory,
-                    enabled = !busy,
-                    onCheckedChange = onSaveJobHistoryChange,
-                )
+                PreferenceSwitch("Remember provider connections", "Encrypt endpoints and bearer tokens with Android Keystore. HyperPool reconnects on the next launch.", rememberConnections, !busy, onRememberConnectionsChange)
+                PreferenceSwitch("Save job history", "Keep the latest 100 call records locally. Job output is encrypted with Android Keystore.", saveJobHistory, !busy, onSaveJobHistoryChange)
                 if (busy) Text(busyMessage ?: "Saving settings…", color = Lime, fontSize = 11.sp)
-                message?.let {
-                    Text(it, color = if (it.startsWith("Could not")) ErrorColor else Success, fontSize = 11.sp, lineHeight = 16.sp)
-                }
+                message?.let { Text(it, color = if (it.startsWith("Could not")) ErrorColor else Success, fontSize = 11.sp, lineHeight = 16.sp) }
+                ButtonSecondary("Clear saved connections and job history", { confirmClear = true }, Modifier.fillMaxWidth())
             }
         }
-
         CardShell {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Eyebrow("ABOUT")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painterResource(R.drawable.hyperpool_logo),
-                        contentDescription = "HyperPool logo",
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text("HyperPool", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(appVersion, color = MutedText, fontSize = 11.sp)
-                    }
-                }
-                Text("An open-source Android control app for connecting to compute providers through MCP.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
-                Text("Developer: Biggybird · License: MIT", color = SecondaryText, fontSize = 11.sp)
-                ButtonSecondary("GitHub repository", { uriHandler.openUri("https://github.com/biggybird/HyperPool") }, Modifier.fillMaxWidth())
-                ButtonSecondary("README and setup notes", { uriHandler.openUri("https://github.com/biggybird/HyperPool#readme") }, Modifier.fillMaxWidth())
-                ButtonSecondary("Report a bug", { uriHandler.openUri("https://github.com/biggybird/HyperPool/issues/new") }, Modifier.fillMaxWidth())
+                Text("HyperPool is an open-source Android control app for compute providers connected through MCP.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                ButtonSecondary("About HyperPool", onOpenAbout, Modifier.fillMaxWidth())
             }
         }
-
         CardShell {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Developer tools", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text("Advanced MCP inspection", color = SecondaryText, fontSize = 11.sp)
                 }
-                OutlinedButton(
-                    onClick = { developerExpanded = !developerExpanded },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    border = BorderStroke(1.dp, Line),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                ) {
+                OutlinedButton(onClick = { developerExpanded = !developerExpanded }, modifier = Modifier.heightIn(min = 48.dp), border = BorderStroke(1.dp, Line)) {
                     Text(if (developerExpanded) "Hide" else "Show", color = Lime, fontSize = 11.sp)
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = SecondaryText)
@@ -1414,51 +1635,37 @@ private fun SettingsScreen(
             }
         }
     }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear local data?") },
+            text = { Text("This disconnects providers in HyperPool and removes saved connection details and saved job history from this device. It does not revoke access at a provider.") },
+            confirmButton = { Button(onClick = { confirmClear = false; onClearLocalData() }, enabled = !busy) { Text("Clear data") } },
+            dismissButton = { OutlinedButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
-private fun PreferenceDropdown(
-    label: String,
-    value: String,
-    options: List<String>,
-    onSelected: (String) -> Unit,
-) {
+private fun PreferenceDropdown(label: String, value: String, options: List<String>, onSelected: (String) -> Unit) {
     var expanded by remember(label) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, color = SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Box {
-            OutlinedButton(
-                onClick = { expanded = true },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                border = BorderStroke(1.dp, Line),
-            ) {
+            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), border = BorderStroke(1.dp, Line)) {
                 Text(value, color = PrimaryText, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
                 Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = SecondaryText)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option) },
-                        onClick = { expanded = false; onSelected(option) },
-                    )
-                }
+                options.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { expanded = false; onSelected(option) }) }
             }
         }
     }
 }
 
 @Composable
-private fun PreferenceSwitch(
-    title: String,
-    detail: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun PreferenceSwitch(title: String, detail: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 2.dp)) {
             Text(title, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(detail, color = SecondaryText, fontSize = 11.sp, lineHeight = 15.sp)
@@ -1478,8 +1685,7 @@ private fun ToolsScreen(
     running: Boolean,
     output: String,
     error: String?,
-    onOpenSettings: () -> Unit,
-    onBack: () -> Unit,
+    onOpenProviders: () -> Unit,
     onProviderSelected: (String) -> Unit,
     onSelectTool: (McpTool) -> Unit,
     onArgumentsChange: (String) -> Unit,
@@ -1494,6 +1700,7 @@ private fun ToolsScreen(
     var search by remember { mutableStateOf("") }
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var showRawArguments by remember(selectedToolName) { mutableStateOf(false) }
+    var showSchema by remember(selectedToolName) { mutableStateOf(false) }
     val argumentDrafts = remember(selectedToolName) { mutableStateMapOf<String, String>() }
     val numericDraftsValid = selectedTool?.let { !hasInvalidNumericDraft(it, argumentDrafts) } ?: true
     val connectedProviders = providers.filter { connections[it.id] != null }
@@ -1505,17 +1712,15 @@ private fun ToolsScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BrandHeader(onAction = onBack, isBack = true)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("MCP tools", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Inspect and call tools exposed by a connected provider.", color = SecondaryText, fontSize = 12.sp)
+                Text("Browse and call tools exposed by a connected provider.", color = SecondaryText, fontSize = 13.sp)
             }
             Text("${connection?.tools?.size ?: 0} tools", color = MutedText, fontSize = 11.sp)
         }
 
         if (connectedProviders.isEmpty()) {
-            EmptyPanel("No provider connected", "Connect an MCP endpoint to browse and call its tools.", onOpenSettings, "Open settings")
+            EmptyPanel("No provider connected", "Connect an MCP endpoint to browse and call its tools.", onOpenProviders, "Open providers")
         } else {
             Box {
                 OutlinedButton(
@@ -1561,7 +1766,8 @@ private fun ToolsScreen(
             selectedTool?.let { tool ->
                 CardShell(border = BorderStroke(1.dp, StrongLine)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tool.name, color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tool.name.replace('_', ' ').replace('-', ' ').replaceFirstChar { it.uppercase() }, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tool.name, color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                         if (tool.description.isNotBlank()) {
                             Text(tool.description, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
                         }
@@ -1569,17 +1775,6 @@ private fun ToolsScreen(
                         val requiredText = if (required == null || required.length() == 0) "No required fields" else
                             (0 until required.length()).joinToString(", ") { required.optString(it) }
                         Text("Required: $requiredText", color = MutedText, fontSize = 11.sp)
-                        Text("Input schema", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        SelectionContainer {
-                            Text(
-                                tool.inputSchema.toString(2),
-                                color = MutedText,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
-                            )
-                        }
                         SchemaArgumentForm(
                             tool = tool,
                             arguments = arguments,
@@ -1602,6 +1797,16 @@ private fun ToolsScreen(
                                 textStyle = TextStyle(color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
                                 colors = inputColors(),
                             )
+                        }
+                        OutlinedButton(
+                            onClick = { showSchema = !showSchema },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            border = BorderStroke(1.dp, Line),
+                        ) { Text(if (showSchema) "Hide schema details" else "Show schema details", color = SecondaryText, fontSize = 12.sp) }
+                        if (showSchema) {
+                            SelectionContainer {
+                                Text(tool.inputSchema.toString(2), color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()))
+                            }
                         }
                         Text(
                             "This sends a request to ${provider.name}. Some tools can change account resources or consume quota.",
@@ -1779,42 +1984,112 @@ private fun hasInvalidNumericDraft(tool: McpTool, drafts: Map<String, String>): 
 }
 
 @Composable
-private fun BrandHeader(onAction: () -> Unit, isBack: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
-        Image(
-            painter = painterResource(R.drawable.hyperpool_logo),
-            contentDescription = "HyperPool logo",
-            modifier = Modifier.size(36.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("HyperPool", color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("Compute control", color = MutedText, fontSize = 11.sp)
+private fun HelpScreen(onOpenProviders: () -> Unit, onOpenTools: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Connect and use a provider", color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Choose a provider, add an MCP endpoint and optional token, then connect. HyperPool shows the tools that endpoint offers. Providers that do not expose a command runner can still be used from MCP tools.", color = SecondaryText, fontSize = 12.sp, lineHeight = 18.sp)
+                ButtonPrimary("Choose a provider", onOpenProviders, Modifier.fillMaxWidth())
+                ButtonSecondary("Browse MCP tools", onOpenTools, Modifier.fillMaxWidth())
+            }
         }
-        IconButton(onClick = onAction, modifier = Modifier.size(48.dp)) {
-            Icon(if (isBack) Icons.Outlined.ArrowBack else Icons.Outlined.Settings, contentDescription = if (isBack) "Back" else "Settings", tint = SecondaryText)
+        AvailabilityCard(compact = true)
+        InfoPanel("GPU status is shown as unknown unless a provider confirms it. Free quotas can change and may expire while a job is running.")
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Need help?", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Include the provider name, the action you tried and the visible error. Remove tokens and private data before sharing logs.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                ButtonSecondary("Report a bug", { uriHandler.openUri("https://github.com/biggybird/HyperPool/issues/new") }, Modifier.fillMaxWidth())
+                ButtonSecondary("Open project README", { uriHandler.openUri("https://github.com/biggybird/HyperPool#readme") }, Modifier.fillMaxWidth())
+            }
         }
     }
 }
 
 @Composable
-private fun AvailabilityCard(compact: Boolean = false) {
-    CardShell(border = BorderStroke(1.dp, activePalette.warningBorder), color = activePalette.warningSurface) {
-        Row(verticalAlignment = Alignment.Top) {
-            Icon(Icons.Outlined.Info, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Free compute is best effort", color = Warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    if (compact) "Quotas and GPU access can change. Unknown means the provider does not expose live status."
-                    else "Quotas and GPU access can change. HyperPool only shows availability when the provider confirms it.",
-                    color = SecondaryText,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+private fun AboutScreen(version: String) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.hyperpool_logo), contentDescription = "HyperPool logo", modifier = Modifier.size(44.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("HyperPool", color = PrimaryText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text(version, color = MutedText, fontSize = 11.sp)
+                    }
+                }
+                Text("An open-source Android control app for discovering compute providers and working with their MCP tools.", color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Native Google Colab sign-in is not included. Connect using an MCP endpoint and credentials you already have.", color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("Developer: Biggybird · License: MIT", color = MutedText, fontSize = 11.sp)
+                ButtonPrimary("GitHub repository", { uriHandler.openUri("https://github.com/biggybird/HyperPool") }, Modifier.fillMaxWidth())
+                ButtonSecondary("Report a bug", { uriHandler.openUri("https://github.com/biggybird/HyperPool/issues/new") }, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun JobDetailScreen(job: JobRun, onUseInRun: () -> Unit) {
+    val context = LocalContext.current
+    val isMcpCall = job.command.startsWith("MCP ·")
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(job.provider, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(relativeJobTime(job.createdAtMillis), color = MutedText, fontSize = 11.sp)
+            }
+            StatusPill(job.state, positive = !job.error, error = job.error)
+        }
+        CardShell {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Eyebrow("INPUT")
+                SelectionContainer {
+                    Text(job.command, color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp)
+                }
+                if (isMcpCall) Text("Arguments are not stored for MCP calls, so this action cannot be replayed from history.", color = SecondaryText, fontSize = 11.sp, lineHeight = 16.sp)
+                else ButtonSecondary("Use input in Run", onUseInRun, Modifier.fillMaxWidth())
+            }
+        }
+        CardShell(border = BorderStroke(1.dp, if (job.error) activePalette.errorBorder else Line)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Eyebrow(if (job.error) "ERROR OUTPUT" else "OUTPUT")
+                SelectionContainer {
+                    Text(job.output.ifBlank { "(No output was returned.)" }, color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp)
+                }
+                ButtonSecondary(
+                    "Copy output",
+                    {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("HyperPool job output", job.output))
+                    },
+                    Modifier.fillMaxWidth(),
                 )
             }
         }
+    }
+}
+
+private fun relativeJobTime(timestampMillis: Long): String {
+    val elapsed = (System.currentTimeMillis() - timestampMillis).coerceAtLeast(0L)
+    val minutes = elapsed / 60_000L
+    return when {
+        minutes < 1 -> "Just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 24 * 60 -> "${minutes / 60} hr ago"
+        else -> "${minutes / (24 * 60)} days ago"
     }
 }
 
@@ -1892,6 +2167,16 @@ private fun ProviderCard(
                 Spacer(Modifier.height(4.dp))
                 Text("Tools last checked ${relativeCheckTime(it.toolsDiscoveredAtMillis)}", color = MutedText, fontSize = 10.sp)
             }
+            if (connection == null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (provider.id == "colab") "Built-in Colab MCP endpoint · add your token to connect" else "Needs your MCP endpoint",
+                    color = SecondaryText,
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -1947,15 +2232,23 @@ private fun CardShell(
 }
 
 @Composable
-private fun StatusPill(label: String, positive: Boolean) {
-    val foreground = if (positive) Success else MutedText
+private fun StatusPill(label: String, positive: Boolean, error: Boolean = false, modifier: Modifier = Modifier) {
+    val foreground = when {
+        error -> ErrorColor
+        positive -> Success
+        else -> MutedText
+    }
     Row(
-        modifier = Modifier.background(Raised, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 6.dp),
+        modifier = modifier.background(Raised, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(connected = positive)
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = foreground, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        when {
+            error -> Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = foreground, modifier = Modifier.size(13.dp))
+            positive -> Icon(Icons.Outlined.CheckCircleOutline, contentDescription = null, tint = foreground, modifier = Modifier.size(13.dp))
+            else -> StatusDot(connected = false)
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = foreground, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1992,8 +2285,9 @@ private fun ButtonSecondary(label: String, onClick: () -> Unit, modifier: Modifi
 @Composable
 private fun StatusLine(status: String, failed: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        StatusDot(connected = !failed)
-        Spacer(Modifier.width(7.dp))
+        if (failed) Icon(Icons.Outlined.ErrorOutline, contentDescription = "Failed", tint = ErrorColor, modifier = Modifier.size(15.dp))
+        else Icon(Icons.Outlined.CheckCircleOutline, contentDescription = "Completed", tint = Success, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
         Text(status, color = if (failed) ErrorColor else SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -2026,20 +2320,17 @@ private fun OutputPanel(status: String?, error: String?, output: String, toolNam
 }
 
 @Composable
-private fun JobCard(job: JobRun, compact: Boolean) {
-    CardShell {
+private fun JobCard(job: JobRun, compact: Boolean, onClick: () -> Unit) {
+    CardShell(modifier = Modifier.clickable(role = Role.Button, onClick = onClick)) {
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(job.command.lineSequence().first().take(72), color = PrimaryText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(job.provider, color = SecondaryText, fontSize = 11.sp)
-                if (!compact && job.output.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(job.output.take(600), color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
-                }
+                Text("${job.provider} · ${relativeJobTime(job.createdAtMillis)}", color = SecondaryText, fontSize = 11.sp)
+                if (!compact) Text("Tap for input and output", color = MutedText, fontSize = 10.sp)
             }
             Spacer(Modifier.width(8.dp))
-            StatusPill(job.state, positive = !job.error)
+            StatusPill(job.state, positive = !job.error, error = job.error)
         }
     }
 }
