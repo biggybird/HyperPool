@@ -4,7 +4,11 @@ HyperPool is an open-source control plane for launching portable jobs across clo
 
 ## Current status
 
-The first slice is a dependency-free Python CLI for validating job specifications and showing capability-based provider candidates. It does not yet authenticate to providers, submit jobs, measure quota, or execute failover. Provider entries are workload-fit hints, not live status.
+The repo contains a native Android UI foundation and a dependency-free Python CLI for validating job specifications and showing capability-based provider candidates. The Android screen lists providers, lets the user select one, and includes a large command editor. Provider authentication, MCP handshakes, job submission, live quota checks, and failover are not implemented yet. Until a provider actually reports status, availability is shown as unknown.
+
+## Android app
+
+Open the `android/` directory in Android Studio and run the `app` configuration. The app is written in Kotlin with Jetpack Compose. This workspace does not currently have a usable Java runtime for Gradle builds, so an APK has not been produced here.
 
 ## Quick start
 
