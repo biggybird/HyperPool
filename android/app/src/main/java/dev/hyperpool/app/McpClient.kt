@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 internal data class McpConnection(
@@ -22,12 +23,24 @@ internal data class McpTool(
     val inputSchema: JSONObject,
 )
 
+internal data class McpToolCall(
+    val payload: JSONObject,
+    val text: String,
+    val isError: Boolean,
+)
+
+internal data class ColabExecution(
+    val output: String,
+    val error: String?,
+    val truncated: Boolean,
+)
+
 internal object McpClient {
     private const val MODERN_VERSION = "2026-07-28"
     private const val LEGACY_VERSION = "2025-11-25"
     private const val CLIENT_NAME = "HyperPool Android"
     private const val CLIENT_VERSION = "0.1.0"
-    private val nextCommandRequestId = AtomicInteger(100)
+    private val nextRequestId = AtomicInteger(100)
 
     fun connect(endpointText: String, accessToken: String): McpConnection {
         val endpoint = endpointText.trim()
@@ -105,6 +118,7 @@ internal object McpClient {
     }
 
     fun commandTool(connection: McpConnection): McpTool? = connection.tools.firstOrNull { tool ->
+        if (isColabCodeTool(tool)) return@firstOrNull false
         val normalizedName = tool.name.lowercase().replace('-', '_')
         if (normalizedName !in setOf(
                 "run_command", "execute_command", "exec_command", "run_shell",
@@ -118,36 +132,105 @@ internal object McpClient {
             ?: return@firstOrNull false
         val required = tool.inputSchema.optJSONArray("required") ?: JSONArray()
         (0 until required.length()).all { required.optString(it) == commandField }
+    } ?: connection.tools.firstOrNull { tool ->
+        if (!isColabCodeTool(tool)) return@firstOrNull false
+        val properties = tool.inputSchema.optJSONObject("properties") ?: return@firstOrNull false
+        properties.optJSONObject("code")?.optString("type") == "string" &&
+            (properties.has("session") || properties.has("runtime"))
     }
 
     fun executeCommand(connection: McpConnection, command: String): String {
         require(command.isNotBlank()) { "Enter a command first." }
         val tool = commandTool(connection)
             ?: throw IllegalStateException("This MCP server does not expose a supported command-execution tool.")
+        require(!isColabCodeTool(tool)) { "Choose a Colab runtime before running Python code." }
         val properties = tool.inputSchema.optJSONObject("properties") ?: JSONObject()
         val commandField = listOf("command", "cmd", "command_line", "script")
             .firstOrNull { key -> properties.optJSONObject(key)?.optString("type") == "string" }
             ?: throw IllegalStateException("The command tool has no supported string input.")
         val arguments = JSONObject().put(commandField, command)
-        val params = JSONObject().put("name", tool.name).put("arguments", arguments)
+        val result = callTool(connection, tool.name, arguments, "run command")
+        if (result.isError) throw IllegalStateException(result.text.ifBlank { "The MCP command tool reported an error." })
+        return result.text.ifBlank { result.payload.toString() }
+    }
+
+    fun isColabCodeTool(tool: McpTool): Boolean = tool.name.equals("execute_code", ignoreCase = true)
+
+    fun callTool(
+        connection: McpConnection,
+        toolName: String,
+        arguments: JSONObject = JSONObject(),
+        action: String = "call MCP tool",
+    ): McpToolCall {
+        val params = JSONObject().put("name", toolName).put("arguments", arguments)
+        val timeout = when (toolName.lowercase()) {
+            "execute_code", "create_runtime" -> 620_000
+            else -> 30_000
+        }
         val response = request(
             connection.endpoint,
             connection.accessToken,
             connection.protocolVersion,
             connection.sessionId,
             "tools/call",
-            nextCommandRequestId.getAndIncrement(),
+            nextRequestId.getAndIncrement(),
             params,
             connection.modernProtocol,
-            tool.name,
+            toolName,
+            readTimeoutMs = timeout,
         )
-        ensureSuccess(response, "run command")
+        ensureSuccess(response, action)
         val result = response.response?.optJSONObject("result")
             ?: throw IllegalStateException("MCP tool returned no result.")
-        if (result.optBoolean("isError")) {
-            throw IllegalStateException(contentText(result).ifBlank { "The MCP command tool reported an error." })
+        val text = contentText(result)
+        val structured = result.optJSONObject("structuredContent")
+        val parsedText = if (structured == null && text.isNotBlank()) runCatching { JSONObject(text) }.getOrNull() else null
+        val payload = structured ?: parsedText ?: JSONObject().put("text", text)
+        val isError = result.optBoolean("isError")
+        return McpToolCall(payload, text, isError)
+    }
+
+    fun executeColabCode(connection: McpConnection, code: String, session: String): ColabExecution {
+        require(code.isNotBlank()) { "Enter Python code first." }
+        require(session.isNotBlank()) { "Select a Colab runtime first." }
+        val arguments = JSONObject()
+            .put("code", code)
+            .put("session", session)
+            .put("executionId", UUID.randomUUID().toString())
+        val result = try {
+            callTool(connection, "execute_code", arguments, "run code in Colab")
+        } catch (error: Exception) {
+            if (!isRetryableColabExecution(error.message)) throw error
+            callTool(connection, "execute_code", arguments, "reattach to Colab execution")
         }
-        return contentText(result).ifBlank { result.optJSONObject("structuredContent")?.toString().orEmpty() }
+        if (result.isError && isRetryableColabExecution(result.text)) {
+            val reattached = callTool(connection, "execute_code", arguments, "reattach to Colab execution")
+            return colabExecution(reattached)
+        }
+        return colabExecution(result)
+    }
+
+    private fun colabExecution(result: McpToolCall): ColabExecution {
+        if (result.isError) throw IllegalStateException(result.text.ifBlank { "Colab could not run this code." })
+        val payload = result.payload
+        val output = buildList {
+            payload.optString("stdout").takeIf { it.isNotBlank() }?.let(::add)
+            payload.optString("stderr").takeIf { it.isNotBlank() }?.let { add("stderr:\n$it") }
+            payload.optString("result").takeIf { it.isNotBlank() }?.let(::add)
+            payload.optString("executionError").takeIf { it.isNotBlank() }?.let { add("Python error:\n$it") }
+            if (isEmpty()) result.text.takeIf { it.isNotBlank() }?.let(::add)
+        }.joinToString("\n")
+        return ColabExecution(
+            output = output.ifBlank { "(Execution completed with no text output.)" },
+            error = payload.optString("executionError").takeIf { it.isNotBlank() },
+            truncated = payload.optBoolean("outputTruncated"),
+        )
+    }
+
+    private fun isRetryableColabExecution(message: String?): Boolean {
+        val normalized = message.orEmpty().uppercase()
+        return normalized.contains("DEADLINE_EXCEEDED") || normalized.contains("UNAVAILABLE") ||
+            normalized.contains("TIMED OUT") || normalized.contains("TIMEOUT")
     }
 
     private data class RpcResponse(
@@ -167,11 +250,12 @@ internal object McpClient {
         params: JSONObject,
         modern: Boolean,
         toolName: String? = null,
+        readTimeoutMs: Int = 30_000,
     ): RpcResponse {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 25_000
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = false
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
