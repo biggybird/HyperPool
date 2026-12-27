@@ -1438,7 +1438,7 @@ private fun ConnectDialog(
                 )
                 existing?.let { connection ->
                     Spacer(Modifier.height(10.dp))
-                    Text("Connected · ${connection.serverName}", color = Success, fontSize = 12.sp)
+                    Text("Endpoint reachable · ${connection.serverName}", color = Warning, fontSize = 12.sp)
                     Text(connection.tools.joinToString(" · ") { it.name }, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.sp)
                 }
                 failure?.let {
@@ -1471,7 +1471,7 @@ private fun ConnectDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = LimeStrong, contentColor = Ink),
-            ) { Text(if (connecting) "Connecting…" else "Connect", fontWeight = FontWeight.Bold) }
+            ) { Text(if (connecting) "Connecting…" else if (existing == null) "Connect" else "Update connection", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Close", color = SecondaryText) } },
     )
