@@ -1,7 +1,7 @@
 # HyperPool: Project Overview and Progress
 
 **Status snapshot:** 2026-12-27  
-**Current Android build:** V3 audit updates are in progress; the next GitHub Actions build will verify them.
+**Current Android build:** GitHub Actions run [52113209931](https://github.com/biggybird/HyperPool/actions/runs/52113209931) passed after the V3 audit updates.
 
 ## What HyperPool is
 
@@ -73,4 +73,4 @@ HyperPool connects to MCP servers. The provider names shown in the app are a cat
 
 ## Current build
 
-The Android debug APK is produced by the repository's GitHub Actions workflow. The V3 audit changes are waiting for the next build result.
+The Android debug APK is produced by the repository's GitHub Actions workflow. The latest recorded run passed: [Android build 52113209931](https://github.com/biggybird/HyperPool/actions/runs/52113209931).
